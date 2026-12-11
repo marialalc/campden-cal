@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Campden">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#1b1512">
+<style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);box-sizing:border-box}body{margin:0;font:14px -apple-system,sans-serif}[hidden]{display:none!important}</style>
+</head>
+<body>
+<title>Campden</title>
+<meta name="claude:search" content="A paper-style month calendar you write on by hand with a stylus or finger. Tap a day, it opens large, write with one of three coloured pens, and the ink shows in the month view. A prototype of a handwritten kitchen wall calendar.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap">
+<style>
+/* Layout: one screen, header bar over a 7-column month that fills the rest; a day opens as a large writing sheet. Single light "paper" look. */
+:root{
+  color-scheme:dark;
+  --paper:#2b221d; --desk:#1b1512; --rule:#4d3e34; --text:#f0e2cf; --muted:#b9a490;
+  --maria:#f0b44c; --him:#ee7d66; --both:#aec47c;
+  --display:'Bricolage Grotesque','Avenir Next',Helvetica,sans-serif;
+}
+html,body{height:100%}
+*{box-sizing:border-box}
+body{background:var(--desk);color:var(--text);font-family:var(--display);font-weight:500;
+  padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));
+  -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--rule);border-radius:4px;
+  min-height:44px;min-width:44px;padding:8px 14px;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
+button:disabled{opacity:.4}
+#app{height:100%;min-height:420px;display:flex;flex-direction:column;padding-block:12px}
+header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
+.nav button{margin-left:6px}
+.hint{margin:4px 0 10px;font-size:14px;color:var(--muted)}
+.key{display:inline-block;margin-right:12px;white-space:nowrap}
+.key i{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:5px}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:13px;color:var(--muted);text-align:center;padding-bottom:4px}
+#grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);
+  background:var(--rule);grid-gap:1px;border:1px solid var(--rule)}
+.day{position:relative;background:var(--paper);border:0;border-radius:0;padding:0;min-width:0;min-height:0;overflow:hidden}
+.day.out{background:var(--desk)}
+.num{position:absolute;top:3px;left:5px;font-size:15px;min-width:22px;line-height:22px;text-align:center}
+.today .num{background:var(--text);color:var(--paper);border-radius:11px}
+.day canvas{position:absolute;left:2px;top:25px;pointer-events:none}
+#sheet{position:fixed;left:0;right:0;top:0;bottom:0;background:var(--desk);display:flex;flex-direction:column;z-index:5;
+  padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+#sheet h2{margin:0;font-size:24px}
+.bar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
+.tools{display:flex;flex-wrap:wrap;justify-content:space-between}
+.group{display:flex;flex-wrap:wrap;margin-right:24px}
+.group:last-child{margin-right:0}
+.tools button{margin:6px 6px 0 0}
+.tools button[aria-pressed="true"]{background:var(--text);border-color:var(--text);color:var(--paper)}
+.tools i{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:7px;border:1px solid var(--paper)}
+#done{background:var(--text);color:var(--paper);border-color:var(--text);padding-left:28px;padding-right:28px}
+#stage{flex:1;min-height:0;margin-top:12px;display:flex;align-items:flex-start;justify-content:center}
+#pad{background:var(--paper);border:1px solid var(--rule);touch-action:none;display:block}
+</style>
+
+<div id="app">
+  <header>
+    <h1 id="title">Calendar</h1>
+    <div class="nav">
+      <button id="prev" aria-label="Previous month">&#8249;</button>
+      <button id="now">Today</button>
+      <button id="next" aria-label="Next month">&#8250;</button>
+    </div>
+  </header>
+  <p class="hint">
+    <span class="key"><i style="background:var(--maria)"></i>Maria</span>
+    <span class="key"><i style="background:var(--him)"></i>Jérémie</span>
+    <span class="key"><i style="background:var(--both)"></i>Both</span>
+    <span id="note"></span>
+  </p>
+  <div class="week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+  <div id="grid"></div>
+</div>
+
+<div id="sheet" role="dialog" aria-labelledby="dayTitle" hidden>
+  <div class="bar"><h2 id="dayTitle"></h2><button id="done">Done</button></div>
+  <div class="tools">
+    <div class="group" role="group" aria-label="Who is writing">
+    <button data-pen="0" aria-pressed="true"><i style="background:var(--maria)"></i>Maria</button>
+    <button data-pen="1" aria-pressed="false"><i style="background:var(--him)"></i>Jérémie</button>
+    <button data-pen="2" aria-pressed="false"><i style="background:var(--both)"></i>Both</button>
+    </div>
+    <div class="group" role="group" aria-label="Edit">
+    <button id="erase" aria-pressed="false">Eraser</button>
+    <button id="undo">Undo</button>
+    <button id="clear">Clear day</button>
+    </div>
+  </div>
+  <div id="stage"><canvas id="pad" aria-label="Writing area for this day"></canvas></div>
+</div>
+
+<script>
+(function(){
+var KEY='maison-ink-v1', COLORS=['#f0b44c','#ee7d66','#aec47c'], W=0.007;
+var $=function(id){return document.getElementById(id)};
+var grid=$('grid'), sheet=$('sheet'), pad=$('pad'), stage=$('stage');
+var data={};
+try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){data={}}
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(data))}
+  catch(e){$('note').textContent='This browser is not saving. Ink will be lost if the page reloads.'}
+}
+var today=new Date(), view=new Date(today.getFullYear(),today.getMonth(),1);
+var cur=null, pen=0, erasing=false, history=[], live=null, penSeen=false, cellAspect=0.7;
+
+function iso(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
+function sizeCanvas(c,w,h){
+  var r=window.devicePixelRatio||1;
+  c.width=Math.round(w*r); c.height=Math.round(h*r);
+  c.style.width=w+'px'; c.style.height=h+'px';
+  var x=c.getContext('2d'); x.setTransform(r,0,0,r,0,0); return x;
+}
+/* points are stored as fractions of the writing area's width */
+function drawStroke(x,s,scale,ox,minW){
+  var p=s.p; x.strokeStyle=x.fillStyle=COLORS[s.c]; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
+  if(p.length<4){x.beginPath();x.arc(ox+p[0]*scale,p[1]*scale,x.lineWidth/2,0,7);x.fill();return}
+  x.beginPath(); x.moveTo(ox+p[0]*scale,p[1]*scale);
+  for(var i=2;i<p.length-2;i+=2){
+    x.quadraticCurveTo(ox+p[i]*scale,p[i+1]*scale,ox+(p[i]+p[i+2])/2*scale,(p[i+1]+p[i+3])/2*scale);
+  }
+  x.lineTo(ox+p[p.length-2]*scale,p[p.length-1]*scale); x.stroke();
+}
+
+function renderMonth(){
+  $('title').textContent=view.toLocaleDateString('en-CA',{month:'long',year:'numeric'});
+  grid.innerHTML='';
+  var first=view.getDay(), days=new Date(view.getFullYear(),view.getMonth()+1,0).getDate();
+  var total=Math.ceil((first+days)/7)*7, cells=[];
+  for(var i=0;i<total;i++){
+    var d=new Date(view.getFullYear(),view.getMonth(),1-first+i);
+    var b=document.createElement('button');
+    b.className='day'+(d.getMonth()!==view.getMonth()?' out':'')+(iso(d)===iso(today)?' today':'');
+    b.setAttribute('aria-label',d.toDateString()+(data[iso(d)]?', has writing':''));
+    var n=document.createElement('span'); n.className='num'; n.textContent=d.getDate(); b.appendChild(n);
+    b.onclick=openDay.bind(null,d);
+    grid.appendChild(b); cells.push([b,iso(d)]);
+  }
+  cells.forEach(function(it){
+    var w=it[0].clientWidth-4, h=it[0].clientHeight-27;
+    if(w<10||h<10)return;
+    cellAspect=h/w;
+    var rec=data[it[1]]; if(!rec)return;
+    var c=document.createElement('canvas'); it[0].appendChild(c);
+    var x=sizeCanvas(c,w,h), scale=Math.min(w,h/rec.a), ox=(w-scale)/2;
+    rec.s.forEach(function(s){drawStroke(x,s,scale,ox,1.7)});
+  });
+}
+
+function aspect(){return data[cur]?data[cur].a:padAspect}
+var padAspect=0.7, padW=0;
+function layoutPad(){
+  var a=aspect();
+  padW=Math.floor(Math.min(stage.clientWidth-2,(stage.clientHeight-2)/a));
+  redraw();
+}
+function redraw(){
+  var a=aspect(), x=sizeCanvas(pad,padW,padW*a);
+  x.strokeStyle='#43362e'; x.lineWidth=1;
+  [0.34,0.66,0.96].forEach(function(f){var y=Math.round(padW*a*f)+0.5;x.beginPath();x.moveTo(14,y);x.lineTo(padW-14,y);x.stroke()});
+  strokes().forEach(function(s){drawStroke(x,s,padW,0,1.5)});
+  if(live&&!live.erase)drawStroke(x,live.stroke,padW,0,1.5);
+  $('undo').disabled=!history.length;
+  $('clear').disabled=!strokes().length;
+}
+function strokes(){return data[cur]?data[cur].s:[]}
+function setStrokes(list){
+  var a=aspect();
+  if(list.length)data[cur]={a:a,s:list}; else delete data[cur];
+}
+function openDay(d){
+  cur=iso(d); history=[]; live=null; padAspect=cellAspect;
+  $('dayTitle').textContent=d.toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
+  sheet.hidden=false; setErase(false); layoutPad(); $('done').focus();
+}
+function setErase(on){
+  erasing=on; $('erase').setAttribute('aria-pressed',on);
+  var b=sheet.querySelectorAll('[data-pen]');
+  for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',!on&&+b[i].getAttribute('data-pen')===pen);
+}
+
+function near(s,px,py){
+  var p=s.p, r=0.02;
+  for(var i=0;i<p.length;i+=2){
+    var ax=p[i], ay=p[i+1], bx=i+2<p.length?p[i+2]:ax, by=i+3<p.length?p[i+3]:ay;
+    var dx=bx-ax, dy=by-ay, l=dx*dx+dy*dy, t=l?Math.max(0,Math.min(1,((px-ax)*dx+(py-ay)*dy)/l)):0;
+    if(Math.pow(px-ax-t*dx,2)+Math.pow(py-ay-t*dy,2)<r*r)return true;
+  }
+  return false;
+}
+function point(e){
+  var r=pad.getBoundingClientRect();
+  return [Math.round((e.clientX-r.left)/padW*10000)/10000, Math.round((e.clientY-r.top)/padW*10000)/10000];
+}
+function eraseAt(pt){
+  var before=strokes(), after=before.filter(function(s){return !near(s,pt[0],pt[1])});
+  if(after.length===before.length)return;
+  if(!live.pushed){history.push(before);live.pushed=true}
+  setStrokes(after); redraw();
+}
+function down(id,type,e){
+  if(type==='pen'){penSeen=true; if(live&&live.type==='touch'){cancel()}}
+  else if(type==='touch'&&penSeen)return;      /* palm rejection once a Pencil is in use */
+  if(live)return;
+  var pt=point(e);
+  live={id:id,type:type,erase:erasing,pushed:false,stroke:{c:pen,p:[pt[0],pt[1]]}};
+  if(erasing)eraseAt(pt); else redraw();
+}
+function move(id,e){
+  if(!live||live.id!==id)return;
+  var pt=point(e);
+  if(live.erase){eraseAt(pt);return}
+  live.stroke.p.push(pt[0],pt[1]); redraw();
+}
+function up(id){
+  if(!live||live.id!==id)return;
+  if(!live.erase){history.push(strokes()); var l=strokes().concat([live.stroke]); live=null; setStrokes(l)}
+  live=null; save(); redraw();
+}
+function cancel(){
+  if(!live)return;
+  if(live.erase&&live.pushed)setStrokes(history.pop());
+  live=null; redraw();
+}
+
+if(window.PointerEvent){
+  pad.addEventListener('pointerdown',function(e){
+    e.preventDefault();
+    try{pad.setPointerCapture(e.pointerId)}catch(err){}
+    down(e.pointerId,e.pointerType,e);
+  });
+  pad.addEventListener('pointermove',function(e){
+    var list=e.getCoalescedEvents?e.getCoalescedEvents():[];
+    if(!list.length)list=[e];
+    for(var i=0;i<list.length;i++)move(e.pointerId,list[i]);
+  });
+  pad.addEventListener('pointerup',function(e){up(e.pointerId)});
+  pad.addEventListener('pointercancel',function(e){
+    if(live&&live.id===e.pointerId){ if(live.type==='pen')up(e.pointerId); else cancel() }
+  });
+}
+/* stops iPad scrolling or Scribble from stealing strokes; also the fallback for very old iPadOS */
+['touchstart','touchmove','touchend','touchcancel'].forEach(function(name){
+  pad.addEventListener(name,function(e){
+    e.preventDefault();
+    if(window.PointerEvent)return;
+    for(var i=0;i<e.changedTouches.length;i++){
+      var t=e.changedTouches[i], type=t.touchType==='stylus'?'pen':'touch';
+      if(name==='touchstart')down(t.identifier,type,t);
+      else if(name==='touchmove')move(t.identifier,t);
+      else up(t.identifier);
+    }
+  },{passive:false});
+});
+
+var pens=sheet.querySelectorAll('[data-pen]');
+for(var i=0;i<pens.length;i++)pens[i].onclick=function(){pen=+this.getAttribute('data-pen');setErase(false)};
+$('erase').onclick=function(){setErase(!erasing)};
+$('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
+$('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
+$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;renderMonth()};
+$('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth()};
+$('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth()};
+$('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth()};
+window.addEventListener('resize',function(){renderMonth();if(!sheet.hidden)layoutPad()});
+
+function awake(){
+  try{if(navigator.wakeLock&&document.visibilityState==='visible')navigator.wakeLock.request('screen').catch(function(){})}catch(e){}
+}
+document.addEventListener('visibilitychange',function(){
+  awake();
+  if(!document.hidden){today=new Date();renderMonth()}
+});
+awake(); renderMonth();
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(renderMonth);
+})();
+</script>
+
+</body>
+</html>
