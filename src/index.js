@@ -159,7 +159,6 @@ async function readInk(request, env) {
     body: JSON.stringify({
       model: (env.CLAUDE_MODEL || DEFAULT_MODEL).trim(),
       max_tokens: 1024,
-      temperature: 0,
       tools: [READ_TOOL],
       tool_choice: { type: 'tool', name: READ_TOOL.name },
       messages: [{
