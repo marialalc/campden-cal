@@ -38,7 +38,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 .key{display:inline-block;margin-right:12px;white-space:nowrap}
 .key i{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:5px}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:13px;color:var(--muted);text-align:center;padding-bottom:4px}
-#grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);
+#grid{touch-action:none;flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);
   background:var(--rule);grid-gap:1px;border:1px solid var(--rule)}
 .day{position:relative;background:var(--paper);border:0;border-radius:0;padding:0;min-width:0;min-height:0;overflow:hidden}
 .day.out{background:var(--desk)}
@@ -111,6 +111,7 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
     <h1 id="title">Calendar</h1>
     <div class="nav">
       <button id="prev" aria-label="Previous month">&#8249;</button>
+      <button id="refresh">Refresh</button>
       <button id="now">Today</button>
       <button id="next" aria-label="Next month">&#8250;</button>
     </div>
@@ -182,8 +183,8 @@ function sizeCanvas(c,w,h){
   var x=c.getContext('2d'); x.setTransform(r,0,0,r,0,0); return x;
 }
 /* points are stored as fractions of the writing area's width */
-function drawStroke(x,s,scale,ox,minW,ink){
-  var p=s.p; x.strokeStyle=x.fillStyle=ink||INK; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
+function drawStroke(x,s,scale,ox,minW,ink,fixed){
+  var p=s.p; x.strokeStyle=x.fillStyle=ink||INK; x.lineWidth=fixed||Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
   if(p.length<4){x.beginPath();x.arc(ox+p[0]*scale,p[1]*scale,x.lineWidth/2,0,7);x.fill();return}
   x.beginPath(); x.moveTo(ox+p[0]*scale,p[1]*scale);
   for(var i=2;i<p.length-2;i+=2){
@@ -220,7 +221,7 @@ function load(){
     .then(function(body){
       if(mine!==request)return;
       if(body.error){$('note').textContent=body.error;return}
-      $('note').textContent=flash; flash='';
+      $('note').textContent=flash||('Updated '+new Date().toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false})); flash='';
       events=byDay(body.events); reconcile(body.events,from,to); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
     })
     .catch(function(){if(mine===request)$('note').textContent='Not updating. Tap here to reload and sign in.'});
@@ -263,7 +264,7 @@ function renderMonth(){
     b.setAttribute('aria-label',d.toDateString()+(ink(iso(d))?', has writing':''));
     var n=document.createElement('span'); n.className='num'; n.textContent=d.getDate(); b.appendChild(n);
     if(pending(iso(d))){var mk=document.createElement('span');mk.className='mark';mk.textContent='\u21BB';mk.setAttribute('role','img');mk.setAttribute('aria-label','Not sent to Campden yet');b.appendChild(mk);b.setAttribute('aria-label',b.getAttribute('aria-label')+', not sent yet')}
-    b.onclick=openDay.bind(null,d);
+    b.setAttribute('data-date',iso(d)); b.onclick=tapDay.bind(null,d);
     grid.appendChild(b); cells.push([b,iso(d)]);
   }
   cells.forEach(function(it){
@@ -285,11 +286,30 @@ function renderMonth(){
     }
     if(!rec)return;
     var c=document.createElement('canvas'); it[0].appendChild(c);
-    var x=sizeCanvas(c,w,h), scale=Math.min(w,h/rec.a), ox=(w-scale)/2;
-    rec.s.forEach(function(s){drawStroke(x,s,scale,ox,1.7)});
+    var x=sizeCanvas(c,w,h), base=Math.min(w,h/rec.a), lay=packInk(rec.s), m=0.012;
+    /* month view: lines are packed closer together, then the writing is enlarged to fill the cell (at most 3x) */
+    var scale=Math.min(base*3,w/(lay.w+2*m),h/(lay.h+2*m));
+    lay.items.forEach(function(it){
+      x.save(); x.translate(-(lay.x-m)*scale,(it.dy+m)*scale);
+      drawStroke(x,it.s,scale,0,0,null,1.6);
+      x.restore();
+    });
   });
 }
 
+/* lay the handwritten lines out one under another with only a small gap, for the month view */
+function packInk(list){
+  var groups=clusters(list), x0=1e9, x1=-1e9, cursor=0, items=[];
+  groups.forEach(function(g){
+    var lo=1e9, hi=-1e9;
+    g.forEach(function(s){for(var i=0;i<s.p.length;i+=2){x0=Math.min(x0,s.p[i]);x1=Math.max(x1,s.p[i]);lo=Math.min(lo,s.p[i+1]);hi=Math.max(hi,s.p[i+1])}});
+    g.forEach(function(s){items.push({s:s,dy:cursor-lo})});
+    cursor+=Math.max(hi-lo,0.015)+0.014;
+  });
+  return {x:x0,w:Math.max(x1-x0,0.02),h:Math.max(cursor-0.014,0.02),items:items};
+}
+var noClickUntil=0;
+function tapDay(d){if(Date.now()<noClickUntil)return;noClickUntil=Date.now()+500;openDay(d)}
 function aspect(){return data[cur]?data[cur].a:padAspect}
 var padAspect=0.7, padW=0;
 function layoutPad(){
@@ -662,8 +682,22 @@ $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
 $('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;var d=cur;askOrphans(d);renderMonth();autoSync(d,true)};
-$('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth();load()};
-$('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth();load()};
+function go(n){view.setMonth(view.getMonth()+n);renderMonth();load()}
+$('prev').onclick=function(){go(-1)};
+$('next').onclick=function(){go(1)};
+$('refresh').onclick=function(){$('note').textContent='Refreshing…';load();retryAll()};
+/* swipe on the month: down for the next month, up for the previous one, one month per swipe */
+var swipe=null;
+grid.addEventListener('pointerdown',function(e){if(e.pointerType==='mouse')return;swipe={x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId}});
+grid.addEventListener('pointerup',function(e){
+  if(!swipe||swipe.id!==e.pointerId)return;
+  var dx=e.clientX-swipe.x, dy=e.clientY-swipe.y, dt=Date.now()-swipe.t; swipe=null;
+  if(Math.abs(dy)>70&&Math.abs(dy)>1.5*Math.abs(dx)&&dt<900){noClickUntil=Date.now()+400;go(dy>0?1:-1);return}
+  /* a plain tap opens the day right away; some touch browsers do not send a click after a swipe gesture */
+  var cell=e.target.closest&&e.target.closest('.day');
+  if(cell&&Math.abs(dx)<12&&Math.abs(dy)<12)tapDay(day(cell.getAttribute('data-date')));
+});
+grid.addEventListener('pointercancel',function(){swipe=null});
 $('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth();load()};
 $('note').onclick=function(){location.reload()};
 window.addEventListener('resize',function(){renderMonth();if(!sheet.hidden)layoutPad()});
