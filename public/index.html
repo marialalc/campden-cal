@@ -11,14 +11,14 @@
 </head>
 <body>
 <title>Campden</title>
-<meta name="claude:search" content="A paper-style month calendar you write on by hand with a stylus or finger. Tap a day, it opens large, write with one of three coloured pens, and the ink shows in the month view. A prototype of a handwritten kitchen wall calendar.">
+<meta name="claude:search" content="A paper-style month calendar you write on by hand with a stylus or finger. Tap a day, it opens large, write one event per line, and tap Done: the handwriting is read and added to a shared Google Calendar.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap">
 <style>
 /* Layout: one screen, header bar over a 7-column month that fills the rest; a day opens as a large writing sheet. Single light "paper" look. */
 :root{
   color-scheme:dark;
   --paper:#2b221d; --desk:#1b1512; --rule:#4d3e34; --text:#f0e2cf; --muted:#b9a490;
-  --maria:#f0b44c; --him:#ee7d66; --both:#aec47c;
+  --maria:#f0b44c; --him:#ee7d66; --both:#aec47c; /* amber = Maria's phone, coral = Jérémie's phone, green = the tablet */
   --display:'Bricolage Grotesque','Avenir Next',Helvetica,sans-serif;
 }
 html,body{height:100%}
@@ -71,8 +71,11 @@ input{font:inherit;font-size:17px;color:var(--text);background:var(--desk);borde
   -webkit-user-select:text;user-select:text;min-width:0}
 input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
-#send{background:var(--both);border-color:var(--both);color:#1b1512;font-weight:700}
-#send:disabled{background:var(--paper);border-color:var(--rule);color:var(--muted)}
+#toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:9;max-width:min(92vw,640px);
+  display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;background:var(--text);color:var(--paper);border-radius:6px;
+  font:15px/1.35 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#toast button{background:var(--paper);color:var(--text);border-color:var(--paper);font-weight:700}
+.mark{position:absolute;top:2px;right:4px;font-size:16px;line-height:22px;color:var(--maria)}
 .chip.bar{height:5px;padding:0;margin-top:3px;background:var(--both)}
 .panel{position:fixed;left:0;right:0;top:0;bottom:0;background:var(--desk);display:flex;flex-direction:column;
   padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
@@ -110,9 +113,9 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
     </div>
   </header>
   <p class="hint">
-    <span class="key"><i style="background:var(--maria)"></i>Maria</span>
-    <span class="key"><i style="background:var(--him)"></i>Jérémie</span>
-    <span class="key"><i style="background:var(--both)"></i>Both</span>
+    <span class="key"><i style="background:var(--maria)"></i>Maria's phone</span>
+    <span class="key"><i style="background:var(--him)"></i>Jérémie's phone</span>
+    <span class="key"><i style="background:var(--both)"></i>Tablet</span>
     <span id="note" role="status"></span>
   </p>
   <div class="week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
@@ -120,22 +123,19 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 </div>
 
 <div id="sheet" role="dialog" aria-labelledby="dayTitle" hidden>
-  <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="send" disabled>Send to Campden</button><button id="done">Done</button></div></div>
+  <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="multi" disabled>Multi-day event…</button><button id="done">Done</button></div></div>
   <div class="tools">
-    <div class="group" role="group" aria-label="Who is writing">
-    <button data-pen="0" aria-pressed="true"><i style="background:var(--maria)"></i>Maria</button>
-    <button data-pen="1" aria-pressed="false"><i style="background:var(--him)"></i>Jérémie</button>
-    <button data-pen="2" aria-pressed="false"><i style="background:var(--both)"></i>Both</button>
-    </div>
     <div class="group" role="group" aria-label="Edit">
     <button id="erase" aria-pressed="false">Eraser</button>
     <button id="undo">Undo</button>
     <button id="clear">Clear day</button>
     </div>
   </div>
-  <ul id="list" aria-label="Events from phones"></ul>
+  <ul id="list" aria-label="Events on this day"></ul>
   <div id="stage"><canvas id="pad" aria-label="Writing area for this day"></canvas></div>
 </div>
+
+<div id="toast" role="status" hidden><span id="toastText"></span><button id="toastUndo" hidden>Undo</button></div>
 
 <div id="review" class="panel" role="dialog" aria-labelledby="revTitle" hidden>
   <h3 id="revTitle"></h3>
@@ -156,7 +156,7 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 
 <script>
 (function(){
-var KEY='maison-ink-v1', COLORS=['#f0b44c','#ee7d66','#aec47c'], W=0.007;
+var KEY='maison-ink-v1', INK='#aec47c', W=0.007;
 var $=function(id){return document.getElementById(id)};
 var grid=$('grid'), sheet=$('sheet'), pad=$('pad'), stage=$('stage');
 var data={};
@@ -165,8 +165,13 @@ function save(){
   try{localStorage.setItem(KEY,JSON.stringify(data))}
   catch(e){$('note').textContent='This browser is not saving. Ink will be lost if the page reloads.'}
 }
+var SENT='campden-sent-v1', sent={};
+try{sent=JSON.parse(localStorage.getItem(SENT))||{}}catch(e){sent={}}
+function saveSent(){try{localStorage.setItem(SENT,JSON.stringify(sent))}catch(e){}}
+function sig(rec){var t=JSON.stringify(rec.s),h=5381;for(var i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))|0;return t.length+':'+h}
+function pending(date){var r=data[date];return !!(r&&r.s.length&&sent[date]!==sig(r))}
 var today=new Date(), view=new Date(today.getFullYear(),today.getMonth(),1);
-var cur=null, pen=0, erasing=false, history=[], live=null, penSeen=false, cellAspect=0.7;
+var cur=null, erasing=false, history=[], live=null, penSeen=false, cellAspect=0.7;
 
 function iso(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2)}
 function sizeCanvas(c,w,h){
@@ -177,7 +182,7 @@ function sizeCanvas(c,w,h){
 }
 /* points are stored as fractions of the writing area's width */
 function drawStroke(x,s,scale,ox,minW,ink){
-  var p=s.p; x.strokeStyle=x.fillStyle=ink||COLORS[s.c]; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
+  var p=s.p; x.strokeStyle=x.fillStyle=ink||INK; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
   if(p.length<4){x.beginPath();x.arc(ox+p[0]*scale,p[1]*scale,x.lineWidth/2,0,7);x.fill();return}
   x.beginPath(); x.moveTo(ox+p[0]*scale,p[1]*scale);
   for(var i=2;i<p.length-2;i+=2){
@@ -235,6 +240,7 @@ function renderMonth(){
     b.className='day'+(d.getMonth()!==view.getMonth()?' out':'')+(iso(d)===iso(today)?' today':'');
     b.setAttribute('aria-label',d.toDateString()+(data[iso(d)]?', has writing':''));
     var n=document.createElement('span'); n.className='num'; n.textContent=d.getDate(); b.appendChild(n);
+    if(pending(iso(d))){var mk=document.createElement('span');mk.className='mark';mk.textContent='\u21BB';mk.setAttribute('role','img');mk.setAttribute('aria-label','Not sent to Campden yet');b.appendChild(mk);b.setAttribute('aria-label',b.getAttribute('aria-label')+', not sent yet')}
     b.onclick=openDay.bind(null,d);
     grid.appendChild(b); cells.push([b,iso(d)]);
   }
@@ -277,7 +283,7 @@ function redraw(){
   if(live&&!live.erase)drawStroke(x,live.stroke,padW,0,1.5);
   $('undo').disabled=!history.length;
   $('clear').disabled=!strokes().length;
-  $('send').disabled=!strokes().length;
+  $('multi').disabled=!strokes().length;
 }
 function strokes(){return data[cur]?data[cur].s:[]}
 function setStrokes(list){
@@ -289,11 +295,7 @@ function openDay(d){
   $('dayTitle').textContent=d.toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
   sheet.hidden=false; setErase(false); renderList(); layoutPad(); $('done').focus();
 }
-function setErase(on){
-  erasing=on; $('erase').setAttribute('aria-pressed',on);
-  var b=sheet.querySelectorAll('[data-pen]');
-  for(var i=0;i<b.length;i++)b[i].setAttribute('aria-pressed',!on&&+b[i].getAttribute('data-pen')===pen);
-}
+function setErase(on){erasing=on; $('erase').setAttribute('aria-pressed',on)}
 
 function near(s,px,py){
   var p=s.p, r=0.02;
@@ -319,7 +321,7 @@ function down(id,type,e){
   else if(type==='touch'&&penSeen)return;      /* palm rejection once a Pencil is in use */
   if(live)return;
   var pt=point(e);
-  live={id:id,type:type,erase:erasing,pushed:false,stroke:{c:pen,p:[pt[0],pt[1]]}};
+  live={id:id,type:type,erase:erasing,pushed:false,stroke:{c:2,p:[pt[0],pt[1]]}};
   if(erasing)eraseAt(pt); else redraw();
 }
 function move(id,e){
@@ -370,8 +372,8 @@ if(window.PointerEvent){
 });
 
 
-/* ---- Send to Campden: read the day's handwriting, confirm, create events ---- */
-var review=$('review'), picker=$('picker'), rows=[], busy=false, pickRow=null, pickView=null;
+/* ---- Handwriting -> Campden ---- */
+var review=$('review'), picker=$('picker'), rows=[], busy=false, pickRow=null, pickView=null, syncing={}, toastTimer=0, undoIds=null;
 function inkImage(rec){
   var c=document.createElement('canvas'), w=1400, h=Math.round(w*rec.a);
   c.width=w; c.height=h;
@@ -382,30 +384,81 @@ function inkImage(rec){
 }
 function post(path,body){
   return fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
-    .then(function(r){return r.json().then(function(j){if(!r.ok||j.error)throw new Error(j.error||('Error '+r.status));return j},function(){throw new Error('Could not reach Campden. Cancel, then reload this page to sign in again.')})});
+    .then(function(r){return r.json().then(function(j){if(!r.ok||j.error)throw new Error(j.error||('Error '+r.status));return j},function(){throw new Error('Could not reach Campden. Reload this page to sign in again.')})});
 }
 function norm(t){return t.toLowerCase().replace(/\s+/g,' ').trim()}
 function pretty(str){return day(str).toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'})}
-function setBusy(on){busy=on;$('revGo').disabled=on;$('send').disabled=on||!strokes().length}
+
+function toast(text,undo){
+  clearTimeout(toastTimer); undoIds=undo||null;
+  $('toastText').textContent=text; $('toastUndo').hidden=!undo; $('toast').hidden=false;
+  toastTimer=setTimeout(function(){$('toast').hidden=true;undoIds=null},undo?12000:6000);
+}
+$('toastUndo').onclick=function(){
+  var ids=undoIds; if(!ids)return;
+  $('toastUndo').disabled=true;
+  post('/api/undo',{ids:ids}).then(function(){toast('Removed from Campden.');load()})
+    .catch(function(err){toast('Could not undo: '+err.message)})
+    .then(function(){$('toastUndo').disabled=false});
+};
+
+function toRows(date,lines){
+  var have=(events[date]||[]).map(function(t){return norm(t.r)});
+  return lines.map(function(l){
+    var dup=have.indexOf(norm(l.title))>=0;
+    return {title:l.title,start:l.start,end:l.end,until:null,unsure:l.unsure,dup:dup,on:!dup,date:date};
+  });
+}
+function createRows(list){
+  return post('/api/create',{events:list.map(function(r){return {title:r.title.trim(),date:r.date,until:r.until||null,start:r.start,end:r.end}})});
+}
+function afterCreate(res,date){
+  if(res.added){
+    var names=res.created.map(function(c){return c.title}).join(', ');
+    toast('Sent to Campden, '+pretty(date)+': '+names,res.created.map(function(c){return c.id}));
+  }else toast('Nothing new to add on '+pretty(date)+'.');
+  load();
+}
+/* Done saves the day: read it, and send it unless a line looks unsure (then ask) */
+function autoSync(date,fg){
+  var rec=data[date];
+  if(!rec||!rec.s.length||syncing[date]||!pending(date))return;
+  syncing[date]=true;
+  var mySig=sig(rec), img=inkImage(rec);
+  post('/api/read',{image:img.b64}).then(function(b){
+    if(!b.lines.length){sent[date]=mySig;saveSent();if(fg)toast('I could not read anything on '+pretty(date)+'.');return}
+    if(b.lines.some(function(l){return l.unsure})){
+      if(fg)startReview(date,b.lines,img);
+      return;
+    }
+    return createRows(toRows(date,b.lines)).then(function(res){sent[date]=mySig;saveSent();afterCreate(res,date)});
+  }).catch(function(err){if(fg)toast('Not sent yet ('+pretty(date)+'): '+err.message+' I will retry.')})
+  .then(function(){delete syncing[date];renderMonth()});
+}
+function retryAll(){
+  Object.keys(data).forEach(function(d){if(pending(d)&&!(cur===d&&!sheet.hidden))autoSync(d,false)});
+}
+
+function setBusy(on){busy=on;$('revGo').disabled=on}
 function message(text,bad){var m=$('revMsg');m.textContent=text;m.className=bad?'bad':''}
-function startReview(){
-  var rec=data[cur]; if(!rec||!rec.s.length||busy)return;
-  var img=inkImage(rec), date=cur;
-  rows=[]; renderRows(); review.hidden=false;
+/* the review sheet: used for the multi-day button and for lines I was unsure about */
+function startReview(date,pre,img){
+  var rec=data[date]; if(!rec||!rec.s.length||busy)return;
+  img=img||inkImage(rec);
+  rows=[]; renderRows(); review.hidden=false; review.setAttribute('data-date',date);
   $('revTitle').textContent=day(date).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
-  $('revImg').src=img.url; $('revGo').hidden=true; $('revGo').textContent='Add to Campden';
-  message('Reading your handwriting…'); setBusy(true); $('revCancel').focus();
-  post('/api/read',{image:img.b64}).then(function(body){
-    if(review.hidden||cur!==date)return;
-    var have=(events[date]||[]).map(function(t){return norm(t.r)});
-    rows=body.lines.map(function(l){
-      var dup=have.indexOf(norm(l.title))>=0;
-      return {title:l.title,start:l.start,end:l.end,until:null,unsure:l.unsure,dup:dup,on:!dup,date:date};
-    });
-    if(!rows.length){message('I could not read any words. Cancel and try writing a little bigger.',true)}
-    else{message('Check this before it goes on the calendar. Tap a title to fix it.')}
+  $('revImg').src=img.url; $('revGo').hidden=true;
+  function show(lines){
+    if(review.hidden||review.getAttribute('data-date')!==date)return;
+    rows=toRows(date,lines);
+    if(!rows.length)message('I could not read any words. Cancel and try writing a little bigger.',true);
+    else message('Check this before it goes on the calendar. Tap a title to fix it, or tap Until… for an event over several days.');
     renderRows(); $('revGo').hidden=!rows.length; updateGo();
-  }).catch(function(err){message(err.message,true)}).then(function(){setBusy(false)});
+  }
+  $('revCancel').focus();
+  if(pre){show(pre);return}
+  message('Reading your handwriting…'); setBusy(true);
+  post('/api/read',{image:img.b64}).then(function(b){show(b.lines)}).catch(function(err){message(err.message,true)}).then(function(){setBusy(false)});
 }
 function updateGo(){
   var n=rows.filter(function(r){return r.on&&r.title.trim()}).length;
@@ -457,27 +510,24 @@ $('pprev').onclick=function(){pickView.setMonth(pickView.getMonth()-1);drawPicke
 $('pnext').onclick=function(){pickView.setMonth(pickView.getMonth()+1);drawPicker()};
 $('pnone').onclick=function(){pickRow.until=null;picker.hidden=true;renderRows()};
 $('pcancel').onclick=function(){picker.hidden=true};
-$('send').onclick=startReview;
-$('revCancel').onclick=function(){if(busy&&!$('revGo').hidden)return;review.hidden=true;picker.hidden=true;busy=false;$('send').disabled=!strokes().length;$('send').focus()};
+$('multi').onclick=function(){startReview(cur)};
+$('revCancel').onclick=function(){if(busy&&!$('revGo').hidden)return;review.hidden=true;picker.hidden=true;busy=false};
 $('revGo').onclick=function(){
-  var chosen=rows.filter(function(r){return r.on&&r.title.trim()});
+  var date=review.getAttribute('data-date'), chosen=rows.filter(function(r){return r.on&&r.title.trim()});
   if(!chosen.length||busy)return;
   setBusy(true); message('Adding to Campden…');
-  post('/api/create',{events:chosen.map(function(r){return {title:r.title.trim(),date:r.date,until:r.until,start:r.start,end:r.end}})})
-    .then(function(body){
-      review.hidden=true; flash='Added '+body.added+(body.added===1?' event':' events')+' to Campden.'; $('note').textContent=flash;
-      load(); $('send').focus();
+  createRows(chosen).then(function(res){
+      if(data[date]){sent[date]=sig(data[date]);saveSent()}
+      review.hidden=true; afterCreate(res,date); renderMonth();
     })
     .catch(function(err){message(err.message,true);load()})
     .then(function(){setBusy(false);updateGo()});
 };
 
-var pens=sheet.querySelectorAll('[data-pen]');
-for(var i=0;i<pens.length;i++)pens[i].onclick=function(){pen=+this.getAttribute('data-pen');setErase(false)};
 $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
-$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;renderMonth()};
+$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;renderMonth();autoSync(cur,true)};
 $('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth();load()};
 $('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth();load()};
 $('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth();load()};
@@ -489,10 +539,10 @@ function awake(){
 }
 document.addEventListener('visibilitychange',function(){
   awake();
-  if(!document.hidden){today=new Date();renderMonth();load()}
+  if(!document.hidden){today=new Date();renderMonth();load();retryAll()}
 });
-awake(); renderMonth(); load();
-setInterval(function(){if(!document.hidden&&!live){today=new Date();load()}},60000);
+awake(); renderMonth(); load(); retryAll();
+setInterval(function(){if(!document.hidden&&!live){today=new Date();load();retryAll()}},60000);
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(renderMonth);
 })();
 </script>

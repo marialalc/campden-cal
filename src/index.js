@@ -29,6 +29,7 @@ const ROUTES = {
   '/api/events': { method: 'GET', run: (request, url, env) => listEvents(url, env) },
   '/api/read': { method: 'POST', run: (request, url, env) => readInk(request, env) },
   '/api/create': { method: 'POST', run: (request, url, env) => createEvents(request, env) },
+  '/api/undo': { method: 'POST', run: (request, url, env) => undoEvents(request, env) },
 };
 
 function fail(message, status) {
@@ -72,8 +73,8 @@ async function listEvents(url, env) {
   let pageToken = '';
   do {
     const query = new URLSearchParams({
-      timeMin: from + 'T00:00:00-12:00',
-      timeMax: to + 'T23:59:59+12:00',
+      timeMin: from + 'T00:00:00+14:00',
+      timeMax: to + 'T23:59:59-12:00',
       timeZone: TIMEZONE,
       singleEvents: 'true',
       orderBy: 'startTime',
@@ -224,35 +225,107 @@ async function createEvents(request, env) {
     const until = isDate(e.until) && e.until > e.date ? e.until : null;
     if (until && plus(e.date, 62) < until) throw fail('That event runs too long', 400);
     const base = { summary: title, extendedProperties: { private: { wall: '1' } } };
+    let body;
     if (until || !TIME.test(e.start || '')) {
-      return { ...base, start: { date: e.date }, end: { date: plus(until || e.date, 1) } };
+      body = { ...base, start: { date: e.date }, end: { date: plus(until || e.date, 1) } };
+    } else {
+      const end = TIME.test(e.end || '') && e.end > e.start ? e.end : oneHourLater(e.start);
+      body = {
+        ...base,
+        start: { dateTime: e.date + 'T' + e.start + ':00', timeZone: TIMEZONE },
+        end: { dateTime: e.date + 'T' + end + ':00', timeZone: TIMEZONE },
+      };
     }
-    let end = TIME.test(e.end || '') && e.end > e.start ? e.end : oneHourLater(e.start);
-    return {
-      ...base,
-      start: { dateTime: e.date + 'T' + e.start + ':00', timeZone: TIMEZONE },
-      end: { dateTime: e.date + 'T' + end + ':00', timeZone: TIMEZONE },
-    };
+    return { date: e.date, title, body };
   });
 
   const token = await accessToken(env);
-  const url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(env.CALENDAR_ID.trim()) + '/events';
-  let added = 0;
-  for (const payload of payloads) {
-    const res = await fetch(url, {
+  const base = calendarUrl(env);
+  // Skip anything already on that day with the same title (a stale screen or a second tablet can't make doubles).
+  const known = {};
+  for (const d of new Set(payloads.map((p) => p.date))) known[d] = await titlesOn(d, base, token);
+  const created = [];
+  let skipped = 0;
+  for (const p of payloads) {
+    const key = normalize(p.title);
+    if (known[p.date].has(key)) {
+      skipped++;
+      continue;
+    }
+    const res = await fetch(base, {
       method: 'POST',
       headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(p.body),
     });
     if (!res.ok) {
       let why = 'Google Calendar said ' + res.status;
       if (res.status === 403) why = 'Google says the robot may not edit Campden. In Campden sharing, set the robot to "Make changes to events"';
       if (res.status === 404) why = 'Calendar not found: check CALENDAR_ID';
-      throw new Error((added ? 'Added ' + added + ' of ' + payloads.length + ', then: ' : '') + why);
+      throw new Error((created.length ? 'Added ' + created.length + ' of ' + payloads.length + ', then: ' : '') + why);
     }
-    added++;
+    const made = await res.json();
+    known[p.date].add(key);
+    created.push({ id: made.id, title: p.title });
   }
-  return { added };
+  return { added: created.length, skipped, created };
+}
+
+function calendarUrl(env) {
+  return 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(env.CALENDAR_ID.trim()) + '/events';
+}
+
+function normalize(t) {
+  return String(t).toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+async function titlesOn(date, base, token) {
+  const query = new URLSearchParams({
+    timeMin: date + 'T00:00:00+14:00',
+    timeMax: date + 'T23:59:59-12:00',
+    timeZone: TIMEZONE,
+    singleEvents: 'true',
+    maxResults: '250',
+  });
+  const res = await fetch(base + '?' + query, { headers: { authorization: 'Bearer ' + token } });
+  if (res.status === 404) throw new Error('Calendar not found: check CALENDAR_ID');
+  if (!res.ok) throw new Error('Google Calendar said ' + res.status);
+  const titles = new Set();
+  for (const e of (await res.json()).items || []) {
+    const first = (e.start.date || e.start.dateTime).slice(0, 10);
+    const endRaw = e.end.date || e.end.dateTime;
+    let last = endRaw.slice(0, 10);
+    if (e.start.date || (endRaw.slice(11, 16) === '00:00' && last > first)) {
+      const t = new Date(last + 'T12:00:00Z');
+      t.setUTCDate(t.getUTCDate() - 1);
+      last = t.toISOString().slice(0, 10);
+    }
+    if (first <= date && date <= last) titles.add(normalize(e.summary || ''));
+  }
+  return titles;
+}
+
+// Undo: removes events the wall created (and only those) by id.
+async function undoEvents(request, env) {
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+  const body = await readJson(request);
+  const ids = Array.isArray(body.ids) ? body.ids : [];
+  if (!ids.length || ids.length > 20 || !ids.every((id) => /^[A-Za-z0-9_-]{1,100}$/.test(id))) throw fail('Bad request', 400);
+  const token = await accessToken(env);
+  const base = calendarUrl(env);
+  const headers = { authorization: 'Bearer ' + token };
+  let removed = 0;
+  for (const id of ids) {
+    const got = await fetch(base + '/' + id, { headers });
+    if (got.status === 404 || got.status === 410) continue;
+    if (!got.ok) throw new Error('Google Calendar said ' + got.status);
+    const ev = await got.json();
+    if (!(ev.extendedProperties && ev.extendedProperties.private && ev.extendedProperties.private.wall === '1')) continue;
+    const del = await fetch(base + '/' + id, { method: 'DELETE', headers });
+    if (!del.ok && del.status !== 410) throw new Error('Google Calendar said ' + del.status);
+    removed++;
+  }
+  return { removed };
 }
 
 async function accessToken(env) {
