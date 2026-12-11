@@ -58,6 +58,12 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #done{background:var(--text);color:var(--paper);border-color:var(--text);padding-left:28px;padding-right:28px}
 #stage{flex:1;min-height:0;margin-top:12px;display:flex;align-items:flex-start;justify-content:center}
 #pad{background:var(--paper);border:1px solid var(--rule);touch-action:none;display:block}
+.chips{position:absolute;left:2px;right:2px;bottom:2px;pointer-events:none;text-align:left}
+.chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
+  background:var(--rule);color:var(--text);border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#list{margin:8px 0 0;padding:0;list-style:none;max-height:22%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
+#list li{padding:5px 10px;margin-bottom:3px;background:var(--rule);border-radius:3px}
+#note{cursor:pointer}
 </style>
 
 <div id="app">
@@ -73,7 +79,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
     <span class="key"><i style="background:var(--maria)"></i>Maria</span>
     <span class="key"><i style="background:var(--him)"></i>Jérémie</span>
     <span class="key"><i style="background:var(--both)"></i>Both</span>
-    <span id="note"></span>
+    <span id="note" role="status"></span>
   </p>
   <div class="week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
   <div id="grid"></div>
@@ -93,6 +99,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
     <button id="clear">Clear day</button>
     </div>
   </div>
+  <ul id="list" aria-label="Events from phones"></ul>
   <div id="stage"><canvas id="pad" aria-label="Writing area for this day"></canvas></div>
 </div>
 
@@ -128,6 +135,42 @@ function drawStroke(x,s,scale,ox,minW){
   x.lineTo(ox+p[p.length-2]*scale,p[p.length-1]*scale); x.stroke();
 }
 
+var events={};   /* date -> events from Google Calendar */
+function day(str){var p=str.split('-');return new Date(+p[0],p[1]-1,+p[2])}
+function shift(str,n){var d=day(str);d.setDate(d.getDate()+n);return iso(d)}
+function byDay(list){
+  var map={};
+  list.forEach(function(e){
+    var first=e.start.slice(0,10), last=e.end.slice(0,10);
+    /* all-day end dates are exclusive, and so is an end at midnight */
+    if(e.allDay||(e.end.slice(11,16)==='00:00'&&last>first))last=shift(last,-1);
+    for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
+      var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
+      (map[d]=map[d]||[]).push(time+e.title);
+    }
+  });
+  return map;
+}
+var request=0;
+function load(){
+  var mine=++request;
+  var start=new Date(view.getFullYear(),view.getMonth(),1-view.getDay());
+  var from=iso(start), to=shift(from,41);
+  fetch('/api/events?from='+from+'&to='+to,{credentials:'same-origin',cache:'no-store'})
+    .then(function(r){return r.json()})
+    .then(function(body){
+      if(mine!==request)return;
+      if(body.error){$('note').textContent=body.error;return}
+      $('note').textContent='';
+      events=byDay(body.events); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
+    })
+    .catch(function(){if(mine===request)$('note').textContent='Not updating. Tap here to reload and sign in.'});
+}
+function renderList(){
+  var list=$('list'); list.innerHTML='';
+  (events[cur]||[]).forEach(function(t){var li=document.createElement('li');li.textContent=t;list.appendChild(li)});
+  list.hidden=!list.firstChild;
+}
 function renderMonth(){
   $('title').textContent=view.toLocaleDateString('en-CA',{month:'long',year:'numeric'});
   grid.innerHTML='';
@@ -146,7 +189,17 @@ function renderMonth(){
     var w=it[0].clientWidth-4, h=it[0].clientHeight-27;
     if(w<10||h<10)return;
     cellAspect=h/w;
-    var rec=data[it[1]]; if(!rec)return;
+    var typed=events[it[1]]||[], rec=data[it[1]];
+    if(typed.length){
+      var max=Math.max(1,Math.min(rec?2:4,Math.floor(h/18)));
+      var shown=typed.length>max?typed.slice(0,max-1).concat('+'+(typed.length-max+1)+' more'):typed;
+      var box=document.createElement('span'); box.className='chips';
+      shown.forEach(function(t){var c=document.createElement('span');c.className='chip';c.textContent=t;box.appendChild(c)});
+      it[0].appendChild(box);
+      h=Math.max(12,h-shown.length*18);
+      it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+typed.join(', '));
+    }
+    if(!rec)return;
     var c=document.createElement('canvas'); it[0].appendChild(c);
     var x=sizeCanvas(c,w,h), scale=Math.min(w,h/rec.a), ox=(w-scale)/2;
     rec.s.forEach(function(s){drawStroke(x,s,scale,ox,1.7)});
@@ -177,7 +230,7 @@ function setStrokes(list){
 function openDay(d){
   cur=iso(d); history=[]; live=null; padAspect=cellAspect;
   $('dayTitle').textContent=d.toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
-  sheet.hidden=false; setErase(false); layoutPad(); $('done').focus();
+  sheet.hidden=false; setErase(false); renderList(); layoutPad(); $('done').focus();
 }
 function setErase(on){
   erasing=on; $('erase').setAttribute('aria-pressed',on);
@@ -265,9 +318,10 @@ $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
 $('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;renderMonth()};
-$('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth()};
-$('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth()};
-$('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth()};
+$('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth();load()};
+$('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth();load()};
+$('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth();load()};
+$('note').onclick=function(){location.reload()};
 window.addEventListener('resize',function(){renderMonth();if(!sheet.hidden)layoutPad()});
 
 function awake(){
@@ -275,9 +329,10 @@ function awake(){
 }
 document.addEventListener('visibilitychange',function(){
   awake();
-  if(!document.hidden){today=new Date();renderMonth()}
+  if(!document.hidden){today=new Date();renderMonth();load()}
 });
-awake(); renderMonth();
+awake(); renderMonth(); load();
+setInterval(function(){if(!document.hidden&&!live){today=new Date();load()}},60000);
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(renderMonth);
 })();
 </script>
