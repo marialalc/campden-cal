@@ -67,6 +67,37 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #list{margin:8px 0 0;padding:0;list-style:none;max-height:22%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
 #list li{padding:5px 10px;margin-bottom:3px;background:var(--rule);border-radius:3px}
 #note{cursor:pointer}
+input{font:inherit;font-size:17px;color:var(--text);background:var(--desk);border:1px solid var(--rule);border-radius:4px;min-height:44px;padding:6px 10px;
+  -webkit-user-select:text;user-select:text;min-width:0}
+input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+#send{background:var(--both);border-color:var(--both);color:#1b1512;font-weight:700}
+#send:disabled{background:var(--paper);border-color:var(--rule);color:var(--muted)}
+.chip.bar{height:5px;padding:0;margin-top:3px;background:var(--both)}
+.panel{position:fixed;left:0;right:0;top:0;bottom:0;background:var(--desk);display:flex;flex-direction:column;
+  padding:calc(12px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px))}
+#review{z-index:6}
+#picker{z-index:7}
+.panel h3{margin:0;font-size:24px}
+#revImg{display:block;max-width:100%;max-height:24%;object-fit:contain;object-position:left;margin:10px 0;background:#fff;border-radius:4px;align-self:flex-start}
+#revMsg{margin:0 0 8px;color:var(--muted);font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
+#revMsg.bad{color:var(--him)}
+#rows{flex:1;min-height:0;overflow:auto;margin:0;padding:0;list-style:none}
+#rows li{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--rule)}
+#rows li.off{opacity:.5}
+#rows .on{width:28px;height:28px;min-height:0;padding:0;accent-color:var(--both)}
+#rows .t{flex:1 1 220px}
+#rows .tm{width:120px}
+#rows small{flex:1 0 100%;padding-left:36px;font:13px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;color:var(--muted)}
+#rows li.unsure small{color:var(--maria)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;padding-top:10px}
+#revGo{background:var(--both);border-color:var(--both);color:#1b1512;font-weight:700}
+#pgrid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:8px 0;max-width:520px}
+#pgrid button{padding:0}
+#pgrid button[aria-pressed="true"]{background:var(--both);border-color:var(--both);color:#1b1512}
+.pweek{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:520px;text-align:center;color:var(--muted);font-size:13px}
+.pnav{display:flex;align-items:center;gap:8px;max-width:520px;justify-content:space-between}
+
 </style>
 
 <div id="app">
@@ -89,7 +120,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 </div>
 
 <div id="sheet" role="dialog" aria-labelledby="dayTitle" hidden>
-  <div class="bar"><h2 id="dayTitle"></h2><button id="done">Done</button></div>
+  <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="send" disabled>Send to Campden</button><button id="done">Done</button></div></div>
   <div class="tools">
     <div class="group" role="group" aria-label="Who is writing">
     <button data-pen="0" aria-pressed="true"><i style="background:var(--maria)"></i>Maria</button>
@@ -104,6 +135,23 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
   </div>
   <ul id="list" aria-label="Events from phones"></ul>
   <div id="stage"><canvas id="pad" aria-label="Writing area for this day"></canvas></div>
+</div>
+
+<div id="review" class="panel" role="dialog" aria-labelledby="revTitle" hidden>
+  <h3 id="revTitle"></h3>
+  <img id="revImg" alt="What you wrote">
+  <p id="revMsg" role="status"></p>
+  <ul id="rows"></ul>
+  <div class="btns"><button id="revCancel">Cancel</button><button id="revGo">Add to Campden</button></div>
+</div>
+
+<div id="picker" class="panel" role="dialog" aria-labelledby="pickTitle" hidden>
+  <h3 id="pickTitle">Last day</h3>
+  <p id="pickMsg" class="hint"></p>
+  <div class="pnav"><button id="pprev" aria-label="Previous month">&#8249;</button><strong id="pmonth"></strong><button id="pnext" aria-label="Next month">&#8250;</button></div>
+  <div class="pweek"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
+  <div id="pgrid"></div>
+  <div class="btns"><button id="pnone">Just this day</button><button id="pcancel">Back</button></div>
 </div>
 
 <script>
@@ -128,8 +176,8 @@ function sizeCanvas(c,w,h){
   var x=c.getContext('2d'); x.setTransform(r,0,0,r,0,0); return x;
 }
 /* points are stored as fractions of the writing area's width */
-function drawStroke(x,s,scale,ox,minW){
-  var p=s.p; x.strokeStyle=x.fillStyle=COLORS[s.c]; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
+function drawStroke(x,s,scale,ox,minW,ink){
+  var p=s.p; x.strokeStyle=x.fillStyle=ink||COLORS[s.c]; x.lineWidth=Math.max(minW,W*scale); x.lineCap='round'; x.lineJoin='round';
   if(p.length<4){x.beginPath();x.arc(ox+p[0]*scale,p[1]*scale,x.lineWidth/2,0,7);x.fill();return}
   x.beginPath(); x.moveTo(ox+p[0]*scale,p[1]*scale);
   for(var i=2;i<p.length-2;i+=2){
@@ -151,12 +199,12 @@ function byDay(list){
     if(e.allDay||(e.end.slice(11,16)==='00:00'&&last>first))last=shift(last,-1);
     for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
       var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
-      (map[d]=map[d]||[]).push({t:time+e.title,w:who(e.creator)});
+      (map[d]=map[d]||[]).push({t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall});
     }
   });
   return map;
 }
-var request=0;
+var request=0, flash='';
 function load(){
   var mine=++request;
   var start=new Date(view.getFullYear(),view.getMonth(),1-view.getDay());
@@ -166,7 +214,7 @@ function load(){
     .then(function(body){
       if(mine!==request)return;
       if(body.error){$('note').textContent=body.error;return}
-      $('note').textContent='';
+      $('note').textContent=flash; flash='';
       events=byDay(body.events); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
     })
     .catch(function(){if(mine===request)$('note').textContent='Not updating. Tap here to reload and sign in.'});
@@ -194,15 +242,18 @@ function renderMonth(){
     var w=it[0].clientWidth-4, h=it[0].clientHeight-27;
     if(w<10||h<10)return;
     cellAspect=h/w;
-    var typed=events[it[1]]||[], rec=data[it[1]];
-    if(typed.length){
+    var all=events[it[1]]||[], rec=data[it[1]];
+    /* events sent from the wall are already written on an inked day: show a slim bar instead of repeating them */
+    var bars=rec?all.filter(function(t){return t.wall}):[], typed=rec?all.filter(function(t){return !t.wall}):all;
+    if(typed.length||bars.length){
       var max=Math.max(1,Math.min(rec?2:4,Math.floor(h/18)));
       var shown=typed.length>max?typed.slice(0,max-1).concat({t:'+'+(typed.length-max+1)+' more',w:''}):typed;
       var box=document.createElement('span'); box.className='chips';
       shown.forEach(function(t){var c=document.createElement('span');c.className='chip'+(t.w?' '+t.w:'');c.textContent=t.t;box.appendChild(c)});
+      bars.slice(0,4).forEach(function(){var c=document.createElement('span');c.className='chip bar';box.appendChild(c)});
       it[0].appendChild(box);
-      h=Math.max(12,h-shown.length*18);
-      it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+typed.map(function(x){return x.t}).join(', '));
+      h=Math.max(12,h-shown.length*18-Math.min(bars.length,4)*8);
+      it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+all.map(function(x){return x.t}).join(', '));
     }
     if(!rec)return;
     var c=document.createElement('canvas'); it[0].appendChild(c);
@@ -226,6 +277,7 @@ function redraw(){
   if(live&&!live.erase)drawStroke(x,live.stroke,padW,0,1.5);
   $('undo').disabled=!history.length;
   $('clear').disabled=!strokes().length;
+  $('send').disabled=!strokes().length;
 }
 function strokes(){return data[cur]?data[cur].s:[]}
 function setStrokes(list){
@@ -316,6 +368,109 @@ if(window.PointerEvent){
     }
   },{passive:false});
 });
+
+
+/* ---- Send to Campden: read the day's handwriting, confirm, create events ---- */
+var review=$('review'), picker=$('picker'), rows=[], busy=false, pickRow=null, pickView=null;
+function inkImage(rec){
+  var c=document.createElement('canvas'), w=1400, h=Math.round(w*rec.a);
+  c.width=w; c.height=h;
+  var x=c.getContext('2d'); x.fillStyle='#fff'; x.fillRect(0,0,w,h);
+  rec.s.forEach(function(s){drawStroke(x,s,w,0,6,'#111')});
+  var url=c.toDataURL('image/png');
+  return {url:url,b64:url.split(',')[1]};
+}
+function post(path,body){
+  return fetch(path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:JSON.stringify(body)})
+    .then(function(r){return r.json().then(function(j){if(!r.ok||j.error)throw new Error(j.error||('Error '+r.status));return j},function(){throw new Error('Could not reach Campden. Cancel, then reload this page to sign in again.')})});
+}
+function norm(t){return t.toLowerCase().replace(/\s+/g,' ').trim()}
+function pretty(str){return day(str).toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'})}
+function setBusy(on){busy=on;$('revGo').disabled=on;$('send').disabled=on||!strokes().length}
+function message(text,bad){var m=$('revMsg');m.textContent=text;m.className=bad?'bad':''}
+function startReview(){
+  var rec=data[cur]; if(!rec||!rec.s.length||busy)return;
+  var img=inkImage(rec), date=cur;
+  rows=[]; renderRows(); review.hidden=false;
+  $('revTitle').textContent=day(date).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
+  $('revImg').src=img.url; $('revGo').hidden=true; $('revGo').textContent='Add to Campden';
+  message('Reading your handwriting…'); setBusy(true); $('revCancel').focus();
+  post('/api/read',{image:img.b64}).then(function(body){
+    if(review.hidden||cur!==date)return;
+    var have=(events[date]||[]).map(function(t){return norm(t.r)});
+    rows=body.lines.map(function(l){
+      var dup=have.indexOf(norm(l.title))>=0;
+      return {title:l.title,start:l.start,end:l.end,until:null,unsure:l.unsure,dup:dup,on:!dup,date:date};
+    });
+    if(!rows.length){message('I could not read any words. Cancel and try writing a little bigger.',true)}
+    else{message('Check this before it goes on the calendar. Tap a title to fix it.')}
+    renderRows(); $('revGo').hidden=!rows.length; updateGo();
+  }).catch(function(err){message(err.message,true)}).then(function(){setBusy(false)});
+}
+function updateGo(){
+  var n=rows.filter(function(r){return r.on&&r.title.trim()}).length;
+  $('revGo').textContent=n?'Add '+n+(n===1?' event':' events')+' to Campden':'Nothing to add'; $('revGo').disabled=busy||!n;
+}
+function renderRows(){
+  var ul=$('rows'); ul.innerHTML='';
+  rows.forEach(function(r,i){
+    var li=document.createElement('li'); li.className=(r.on?'':'off ')+(r.unsure?'unsure':'');
+    var cb=document.createElement('input'); cb.type='checkbox'; cb.className='on'; cb.checked=r.on; cb.setAttribute('aria-label','Add this event');
+    cb.onchange=function(){r.on=cb.checked;li.className=(r.on?'':'off ')+(r.unsure?'unsure':'');updateGo()};
+    var t=document.createElement('input'); t.type='text'; t.className='t'; t.value=r.title; t.setAttribute('aria-label','Event title');
+    t.setAttribute('autocapitalize','off'); t.setAttribute('autocorrect','off'); t.spellcheck=false;
+    t.oninput=function(){r.title=t.value;updateGo()};
+    li.appendChild(cb); li.appendChild(t);
+    if(!r.until){
+      var tm=document.createElement('input'); tm.type='time'; tm.className='tm'; tm.value=r.start||''; tm.setAttribute('aria-label','Start time (empty means all day)');
+      tm.onchange=function(){r.start=tm.value||null;if(!r.start)r.end=null};
+      li.appendChild(tm);
+      if(r.start){var x=document.createElement('button');x.textContent='All day';x.onclick=function(){r.start=null;r.end=null;renderRows()};li.appendChild(x)}
+    }
+    var u=document.createElement('button'); u.textContent=r.until?'Until '+pretty(r.until):'Until…';
+    u.onclick=function(){openPicker(r)}; li.appendChild(u);
+    var note=r.dup?'Already on Campden, so it is switched off.':(r.unsure?'I am not sure I read this one right.':'');
+    if(note){var sm=document.createElement('small');sm.textContent=note;li.appendChild(sm)}
+    ul.appendChild(li);
+  });
+}
+function openPicker(r){
+  pickRow=r; pickView=day(r.date); pickView.setDate(1);
+  $('pickMsg').textContent='Tap the last day of "'+r.title+'". It starts '+pretty(r.date)+'.';
+  picker.hidden=false; drawPicker(); $('pcancel').focus();
+}
+function drawPicker(){
+  $('pmonth').textContent=pickView.toLocaleDateString('en-CA',{month:'long',year:'numeric'});
+  var g=$('pgrid'); g.innerHTML='';
+  var first=pickView.getDay(), total=Math.ceil((first+new Date(pickView.getFullYear(),pickView.getMonth()+1,0).getDate())/7)*7;
+  for(var i=0;i<total;i++){
+    var d=new Date(pickView.getFullYear(),pickView.getMonth(),1-first+i), s=iso(d);
+    var b=document.createElement('button');
+    if(d.getMonth()!==pickView.getMonth()){b.style.visibility='hidden';b.disabled=true}
+    b.textContent=d.getDate(); b.disabled=b.disabled||s<=pickRow.date;
+    b.setAttribute('aria-pressed',s===pickRow.until); b.setAttribute('aria-label',d.toDateString());
+    b.onclick=function(v){return function(){pickRow.until=v;pickRow.start=null;pickRow.end=null;picker.hidden=true;renderRows()}}(s);
+    g.appendChild(b);
+  }
+}
+$('pprev').onclick=function(){pickView.setMonth(pickView.getMonth()-1);drawPicker()};
+$('pnext').onclick=function(){pickView.setMonth(pickView.getMonth()+1);drawPicker()};
+$('pnone').onclick=function(){pickRow.until=null;picker.hidden=true;renderRows()};
+$('pcancel').onclick=function(){picker.hidden=true};
+$('send').onclick=startReview;
+$('revCancel').onclick=function(){if(busy&&!$('revGo').hidden)return;review.hidden=true;picker.hidden=true;busy=false;$('send').disabled=!strokes().length;$('send').focus()};
+$('revGo').onclick=function(){
+  var chosen=rows.filter(function(r){return r.on&&r.title.trim()});
+  if(!chosen.length||busy)return;
+  setBusy(true); message('Adding to Campden…');
+  post('/api/create',{events:chosen.map(function(r){return {title:r.title.trim(),date:r.date,until:r.until,start:r.start,end:r.end}})})
+    .then(function(body){
+      review.hidden=true; flash='Added '+body.added+(body.added===1?' event':' events')+' to Campden.'; $('note').textContent=flash;
+      load(); $('send').focus();
+    })
+    .catch(function(err){message(err.message,true);load()})
+    .then(function(){setBusy(false);updateGo()});
+};
 
 var pens=sheet.querySelectorAll('[data-pen]');
 for(var i=0;i<pens.length;i++)pens[i].onclick=function(){pen=+this.getAttribute('data-pen');setErase(false)};

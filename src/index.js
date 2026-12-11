@@ -1,22 +1,56 @@
-// Backend: reads the Campden Google Calendar with a service account.
+// Backend: reads and writes the Campden Google Calendar with a service account,
+// and reads handwriting with Claude.
 // Secrets (set in the Cloudflare dashboard, never in this file):
 //   GOOGLE_SERVICE_ACCOUNT  the whole JSON key file
 //   CALENDAR_ID             the Campden calendar ID
-const SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly';
+//   ANTHROPIC_API_KEY       the Claude API key
+// Optional: CLAUDE_MODEL (defaults to claude-haiku-5-5)
+const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
+const DEFAULT_MODEL = 'claude-haiku-5-5';
 const TIMEZONE = 'America/Toronto';
 let cached = { token: null, expires: 0 };
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== '/api/events') return env.ASSETS.fetch(request);
+    const route = ROUTES[url.pathname];
+    if (!route) return env.ASSETS.fetch(request);
     try {
-      return json(await listEvents(url, env));
+      if (request.method !== route.method) return json({ error: 'Method not allowed' }, 405);
+      if (route.method === 'POST') checkSameSite(request, url);
+      return json(await route.run(request, url, env));
     } catch (err) {
-      return json({ error: err.message }, 500);
+      return json({ error: err.message }, err.status || 500);
     }
   },
 };
+
+const ROUTES = {
+  '/api/events': { method: 'GET', run: (request, url, env) => listEvents(url, env) },
+  '/api/read': { method: 'POST', run: (request, url, env) => readInk(request, env) },
+  '/api/create': { method: 'POST', run: (request, url, env) => createEvents(request, env) },
+};
+
+function fail(message, status) {
+  const err = new Error(message);
+  err.status = status;
+  return err;
+}
+
+// Only this site's own page may post, and only JSON (which browsers refuse to send cross-site without permission).
+function checkSameSite(request, url) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== url.origin) throw fail('Request refused', 403);
+  if (!(request.headers.get('content-type') || '').includes('application/json')) throw fail('Request refused', 415);
+}
+
+async function readJson(request) {
+  try {
+    return await request.json();
+  } catch {
+    throw fail('Bad request', 400);
+  }
+}
 
 function json(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -66,8 +100,160 @@ async function listEvents(url, env) {
       end: e.end.date || e.end.dateTime,
       allDay: Boolean(e.start.date),
       creator: (e.creator && e.creator.email) || '',
+      wall: Boolean(e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.wall),
     })),
   };
+}
+
+// ---------- Handwriting -> lines ----------
+
+const READ_PROMPT = `This image is one day of a handwritten family wall calendar: black ink on white, one event per line. The writing is mostly French, sometimes Spanish or English, with first names and nicknames (for example "Éli", "mamá").
+
+Return one item for each handwritten line, top to bottom. Never merge two lines and never split one line.
+- Copy the words exactly as written. Keep accents, capitals, and punctuation such as "!" and "/". Do not translate, correct, shorten, or add words.
+- If a line contains a time ("18h", "14h30", "6pm", "9:00"), put it in start as 24-hour HH:MM and leave the time out of the title. A range such as "14h-16h" fills start and end. Otherwise start and end are null.
+- Ignore doodles, underlines, wavy lines, boxes and smudges.
+- If you are not confident you read a line correctly, give your best reading and set unsure to true.
+- If there is no writing, return an empty list.`;
+
+const READ_TOOL = {
+  name: 'record_lines',
+  description: 'Record each handwritten line as one calendar event.',
+  input_schema: {
+    type: 'object',
+    properties: {
+      lines: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            start: { type: ['string', 'null'], description: 'HH:MM, 24-hour, or null' },
+            end: { type: ['string', 'null'], description: 'HH:MM, 24-hour, or null' },
+            unsure: { type: 'boolean' },
+          },
+          required: ['title', 'start', 'end', 'unsure'],
+        },
+      },
+    },
+    required: ['lines'],
+  },
+};
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+async function readInk(request, env) {
+  if (!env.ANTHROPIC_API_KEY) throw new Error('Secret ANTHROPIC_API_KEY is missing');
+  const body = await readJson(request);
+  const image = body.image;
+  if (typeof image !== 'string' || image.length < 100 || image.length > 3000000 || !/^[A-Za-z0-9+/=]+$/.test(image)) {
+    throw fail('Bad image', 400);
+  }
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'x-api-key': env.ANTHROPIC_API_KEY.trim(),
+      'anthropic-version': '2023-06-01',
+      'content-type': 'application/json',
+    },
+    body: JSON.stringify({
+      model: (env.CLAUDE_MODEL || DEFAULT_MODEL).trim(),
+      max_tokens: 1024,
+      temperature: 0,
+      tools: [READ_TOOL],
+      tool_choice: { type: 'tool', name: READ_TOOL.name },
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'image', source: { type: 'base64', media_type: 'image/png', data: image } },
+          { type: 'text', text: READ_PROMPT },
+        ],
+      }],
+    }),
+  });
+  if (!res.ok) throw await claudeError(res);
+  const reply = await res.json();
+  const block = (reply.content || []).find((b) => b.type === 'tool_use');
+  if (!block || !block.input || !Array.isArray(block.input.lines)) throw new Error('Claude did not return a reading. Try again.');
+  const lines = block.input.lines
+    .map((l) => ({
+      title: String(l.title || '').trim().slice(0, 200),
+      start: TIME.test(l.start || '') ? l.start : null,
+      end: TIME.test(l.end || '') && TIME.test(l.start || '') ? l.end : null,
+      unsure: Boolean(l.unsure),
+    }))
+    .filter((l) => l.title)
+    .slice(0, 20);
+  return { lines };
+}
+
+async function claudeError(res) {
+  let message = '';
+  try {
+    message = ((await res.json()).error || {}).message || '';
+  } catch {}
+  if (res.status === 401) return new Error('Claude rejected the API key. Check the ANTHROPIC_API_KEY secret.');
+  if (res.status === 400 && /credit balance/i.test(message)) return new Error('The Claude account is out of credit. Add credit in the Claude Console.');
+  if (res.status === 404) return new Error('Claude model not found. Check the CLAUDE_MODEL setting.');
+  if (res.status === 429) return new Error('Claude is rate limiting (or the spend limit is reached). Try again in a minute.');
+  if (res.status >= 500) return new Error('Claude is busy right now. Try again.');
+  return new Error('Claude said ' + res.status + (message ? ': ' + message : ''));
+}
+
+// ---------- Lines -> Google events ----------
+
+async function createEvents(request, env) {
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+  const body = await readJson(request);
+  const list = Array.isArray(body.events) ? body.events : [];
+  if (!list.length || list.length > 20) throw fail('Bad request', 400);
+  const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  const plus = (d, n) => {
+    const t = new Date(d + 'T12:00:00Z');
+    t.setUTCDate(t.getUTCDate() + n);
+    return t.toISOString().slice(0, 10);
+  };
+  const oneHourLater = (hhmm) => {
+    const h = Number(hhmm.slice(0, 2)) + 1;
+    return h > 23 ? '23:59' : String(h).padStart(2, '0') + hhmm.slice(2);
+  };
+
+  const payloads = list.map((e) => {
+    const title = String(e.title || '').trim().slice(0, 200);
+    if (!title || !isDate(e.date)) throw fail('Bad request', 400);
+    const until = isDate(e.until) && e.until > e.date ? e.until : null;
+    if (until && plus(e.date, 62) < until) throw fail('That event runs too long', 400);
+    const base = { summary: title, extendedProperties: { private: { wall: '1' } } };
+    if (until || !TIME.test(e.start || '')) {
+      return { ...base, start: { date: e.date }, end: { date: plus(until || e.date, 1) } };
+    }
+    let end = TIME.test(e.end || '') && e.end > e.start ? e.end : oneHourLater(e.start);
+    return {
+      ...base,
+      start: { dateTime: e.date + 'T' + e.start + ':00', timeZone: TIMEZONE },
+      end: { dateTime: e.date + 'T' + end + ':00', timeZone: TIMEZONE },
+    };
+  });
+
+  const token = await accessToken(env);
+  const url = 'https://www.googleapis.com/calendar/v3/calendars/' + encodeURIComponent(env.CALENDAR_ID.trim()) + '/events';
+  let added = 0;
+  for (const payload of payloads) {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let why = 'Google Calendar said ' + res.status;
+      if (res.status === 403) why = 'Google says the robot may not edit Campden. In Campden sharing, set the robot to "Make changes to events"';
+      if (res.status === 404) why = 'Calendar not found: check CALENDAR_ID';
+      throw new Error((added ? 'Added ' + added + ' of ' + payloads.length + ', then: ' : '') + why);
+    }
+    added++;
+  }
+  return { added };
 }
 
 async function accessToken(env) {
