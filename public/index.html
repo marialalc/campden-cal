@@ -64,8 +64,11 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 .chip.b,#list li.b{background:var(--both);color:#1b1512}
 .chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
   background:var(--rule);color:var(--text);border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-#list{margin:8px 0 0;padding:0;list-style:none;max-height:22%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
-#list li{padding:5px 10px;margin-bottom:3px;background:var(--rule);border-radius:3px}
+#list{margin:8px 0 0;padding:0;list-style:none;max-height:30%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
+#list li{display:flex;align-items:center;gap:8px;padding:3px 3px 3px 10px;margin-bottom:3px;background:var(--rule);border-radius:3px}
+#list li span{flex:1;min-width:0}
+#list li button{min-height:40px;min-width:84px;padding:4px 12px;background:rgba(27,21,18,.18);border-color:rgba(27,21,18,.45);font-size:14px}
+#list li button[data-sure]{background:var(--him);color:#1b1512;border-color:var(--him);font-weight:700}
 #note{cursor:pointer}
 input{font:inherit;font-size:17px;color:var(--text);background:var(--desk);border:1px solid var(--rule);border-radius:4px;min-height:44px;padding:6px 10px;
   -webkit-user-select:text;user-select:text;min-width:0}
@@ -123,7 +126,7 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 </div>
 
 <div id="sheet" role="dialog" aria-labelledby="dayTitle" hidden>
-  <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="multi" disabled>Multi-day event…</button><button id="done">Done</button></div></div>
+  <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="done">Done</button></div></div>
   <div class="tools">
     <div class="group" role="group" aria-label="Edit">
     <button id="erase" aria-pressed="false">Eraser</button>
@@ -165,11 +168,9 @@ function save(){
   try{localStorage.setItem(KEY,JSON.stringify(data))}
   catch(e){$('note').textContent='This browser is not saving. Ink will be lost if the page reloads.'}
 }
-var SENT='campden-sent-v1', sent={};
-try{sent=JSON.parse(localStorage.getItem(SENT))||{}}catch(e){sent={}}
-function saveSent(){try{localStorage.setItem(SENT,JSON.stringify(sent))}catch(e){}}
-function sig(rec){var t=JSON.stringify(rec.s),h=5381;for(var i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))|0;return t.length+':'+h}
-function pending(date){var r=data[date];return !!(r&&r.s.length&&sent[date]!==sig(r))}
+function linked(s){return !!(s.e&&s.e.length)}
+function ink(date){var r=data[date];return r&&r.s.length?r:null}
+function pending(date){var r=ink(date);return !!(r&&r.s.some(function(s){return !linked(s)}))}
 var today=new Date(), view=new Date(today.getFullYear(),today.getMonth(),1);
 var cur=null, erasing=false, history=[], live=null, penSeen=false, cellAspect=0.7;
 
@@ -204,7 +205,7 @@ function byDay(list){
     if(e.allDay||(e.end.slice(11,16)==='00:00'&&last>first))last=shift(last,-1);
     for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
       var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
-      (map[d]=map[d]||[]).push({t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall});
+      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall,allDay:e.allDay,first:first,d:d});
     }
   });
   return map;
@@ -220,13 +221,34 @@ function load(){
       if(mine!==request)return;
       if(body.error){$('note').textContent=body.error;return}
       $('note').textContent=flash; flash='';
-      events=byDay(body.events); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
+      events=byDay(body.events); reconcile(body.events,from,to); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
     })
     .catch(function(){if(mine===request)$('note').textContent='Not updating. Tap here to reload and sign in.'});
 }
 function renderList(){
   var list=$('list'); list.innerHTML='';
-  (events[cur]||[]).forEach(function(t){var li=document.createElement('li');li.textContent=t.t;if(t.w)li.className=t.w;list.appendChild(li)});
+  (events[cur]||[]).forEach(function(ev){
+    var li=document.createElement('li'); if(ev.w)li.className=ev.w;
+    var sp=document.createElement('span'); sp.textContent=ev.t; li.appendChild(sp);
+    if(ev.allDay&&ev.d===ev.first){
+      var u=document.createElement('button'); u.textContent='Until…';
+      u.onclick=function(){openPicker({date:ev.first,title:ev.r,until:null},function(v){
+        if(!v)return;
+        post('/api/extend',{id:ev.id,until:v}).then(function(){toast(ev.r+' now runs until '+pretty(v)+'.');load()}).catch(function(err){toast('Could not change it: '+err.message)});
+      })};
+      li.appendChild(u);
+    }
+    var del=document.createElement('button'); del.textContent='Delete'; del.setAttribute('aria-label','Delete '+ev.r);
+    del.onclick=function(){
+      if(!del.hasAttribute('data-sure')){
+        del.setAttribute('data-sure','1'); del.textContent='Tap again';
+        setTimeout(function(){if(del.parentNode){del.removeAttribute('data-sure');del.textContent='Delete'}},4000);
+        return;
+      }
+      del.disabled=true; removeEvent(ev,del);
+    };
+    li.appendChild(del); list.appendChild(li);
+  });
   list.hidden=!list.firstChild;
 }
 function renderMonth(){
@@ -238,7 +260,7 @@ function renderMonth(){
     var d=new Date(view.getFullYear(),view.getMonth(),1-first+i);
     var b=document.createElement('button');
     b.className='day'+(d.getMonth()!==view.getMonth()?' out':'')+(iso(d)===iso(today)?' today':'');
-    b.setAttribute('aria-label',d.toDateString()+(data[iso(d)]?', has writing':''));
+    b.setAttribute('aria-label',d.toDateString()+(ink(iso(d))?', has writing':''));
     var n=document.createElement('span'); n.className='num'; n.textContent=d.getDate(); b.appendChild(n);
     if(pending(iso(d))){var mk=document.createElement('span');mk.className='mark';mk.textContent='\u21BB';mk.setAttribute('role','img');mk.setAttribute('aria-label','Not sent to Campden yet');b.appendChild(mk);b.setAttribute('aria-label',b.getAttribute('aria-label')+', not sent yet')}
     b.onclick=openDay.bind(null,d);
@@ -248,9 +270,9 @@ function renderMonth(){
     var w=it[0].clientWidth-4, h=it[0].clientHeight-27;
     if(w<10||h<10)return;
     cellAspect=h/w;
-    var all=events[it[1]]||[], rec=data[it[1]];
-    /* events sent from the wall are already written on an inked day: show a slim bar instead of repeating them */
-    var bars=rec?all.filter(function(t){return t.wall}):[], typed=rec?all.filter(function(t){return !t.wall}):all;
+    var all=events[it[1]]||[], rec=ink(it[1]), mine=rec?idsOn(it[1]):{};
+    /* an event whose handwriting is on this day shows as a slim bar instead of repeating its text */
+    var bars=rec?all.filter(function(t){return mine[t.id]}):[], typed=rec?all.filter(function(t){return !mine[t.id]}):all;
     if(typed.length||bars.length){
       var max=Math.max(1,Math.min(rec?2:4,Math.floor(h/18)));
       var shown=typed.length>max?typed.slice(0,max-1).concat({t:'+'+(typed.length-max+1)+' more',w:''}):typed;
@@ -283,12 +305,11 @@ function redraw(){
   if(live&&!live.erase)drawStroke(x,live.stroke,padW,0,1.5);
   $('undo').disabled=!history.length;
   $('clear').disabled=!strokes().length;
-  $('multi').disabled=!strokes().length;
 }
 function strokes(){return data[cur]?data[cur].s:[]}
 function setStrokes(list){
-  var a=aspect();
-  if(list.length)data[cur]={a:a,s:list}; else delete data[cur];
+  var a=aspect(), prev=data[cur], ev=prev&&prev.ev;
+  if(list.length||(ev&&Object.keys(ev).length))data[cur]={a:a,s:list,ev:ev||{}}; else delete data[cur];
 }
 function openDay(d){
   cur=iso(d); history=[]; live=null; padAspect=cellAspect;
@@ -372,8 +393,9 @@ if(window.PointerEvent){
 });
 
 
-/* ---- Handwriting -> Campden ---- */
-var review=$('review'), picker=$('picker'), rows=[], busy=false, pickRow=null, pickView=null, syncing={}, toastTimer=0, undoIds=null;
+/* ---- Handwriting <-> Campden. Each stroke can be linked (s.e = event ids) to the event it became. ---- */
+var review=$('review'), picker=$('picker'), rows=[], busy=false, pickRow=null, pickView=null, pickCb=null, reviewStrokes=[];
+var syncing={}, skipBg={}, readCache={}, toastTimer=0, toastAct=null;
 function inkImage(rec){
   var c=document.createElement('canvas'), w=1400, h=Math.round(w*rec.a);
   c.width=w; c.height=h;
@@ -389,19 +411,102 @@ function post(path,body){
 function norm(t){return t.toLowerCase().replace(/\s+/g,' ').trim()}
 function pretty(str){return day(str).toLocaleDateString('en-CA',{weekday:'short',month:'short',day:'numeric'})}
 
-function toast(text,undo){
-  clearTimeout(toastTimer); undoIds=undo||null;
-  $('toastText').textContent=text; $('toastUndo').hidden=!undo; $('toast').hidden=false;
-  toastTimer=setTimeout(function(){$('toast').hidden=true;undoIds=null},undo?12000:6000);
+function toast(text,act){
+  clearTimeout(toastTimer); toastAct=act||null;
+  $('toastText').textContent=text; $('toastUndo').hidden=!act; if(act)$('toastUndo').textContent=act.label;
+  $('toast').hidden=false;
+  toastTimer=setTimeout(function(){$('toast').hidden=true;toastAct=null},act?12000:6000);
 }
-$('toastUndo').onclick=function(){
-  var ids=undoIds; if(!ids)return;
-  $('toastUndo').disabled=true;
-  post('/api/undo',{ids:ids}).then(function(){toast('Removed from Campden.');load()})
-    .catch(function(err){toast('Could not undo: '+err.message)})
-    .then(function(){$('toastUndo').disabled=false});
-};
+$('toastUndo').onclick=function(){var a=toastAct; if(!a)return; clearTimeout(toastTimer); toastAct=null; $('toast').hidden=true; a.fn()};
 
+/* ---- linking ink to events ---- */
+function linked(s){return !!(s.e&&s.e.length)}
+function sig(list){var t=JSON.stringify(list),h=5381;for(var i=0;i<t.length;i++)h=((h<<5)+h+t.charCodeAt(i))|0;return t.length+':'+h}
+function idsOn(date){var m={},r=data[date];if(r)r.s.forEach(function(s){(s.e||[]).forEach(function(i){if(i!=='-')m[i]=1})});return m}
+/* split strokes into handwritten lines: a stroke that starts well below the previous ones begins a new line */
+function clusters(strokes){
+  var items=strokes.map(function(s){var lo=1e9,hi=-1e9;for(var i=1;i<s.p.length;i+=2){lo=Math.min(lo,s.p[i]);hi=Math.max(hi,s.p[i])}return {s:s,lo:lo,hi:hi}});
+  items.sort(function(a,b){return a.lo-b.lo});
+  var out=[];
+  items.forEach(function(it){
+    var g=out[out.length-1];
+    if(g&&it.lo<=g.hi+0.02){g.items.push(it.s);g.hi=Math.max(g.hi,it.hi)}else out.push({items:[it.s],hi:it.hi});
+  });
+  return out.map(function(g){return g.items});
+}
+/* results: one per handwritten line, in order: {id,title,time} or {id:'-'} for a line that was not sent */
+function linkInk(date,strokes,results){
+  var rec=data[date]; if(!rec)return;
+  strokes=strokes.filter(function(s){return rec.s.indexOf(s)>=0});
+  rec.ev=rec.ev||{};
+  var now=Date.now(), ids=results.map(function(r){return r.id});
+  results.forEach(function(r){if(r.id!=='-')rec.ev[r.id]={k:norm(r.title)+'|'+(r.time||''),t:now}});
+  var groups=clusters(strokes);
+  if(groups.length===results.length){groups.forEach(function(g,i){g.forEach(function(s){s.e=[ids[i]]})})}
+  else{var all=ids.filter(function(x,i){return ids.indexOf(x)===i}); strokes.forEach(function(s){s.e=all.slice()})}   /* cannot tell the lines apart: link to all of them */
+  save();
+}
+function dropId(date,id){
+  var r=data[date]; if(!r)return;
+  r.s=r.s.filter(function(s){
+    if(!s.e)return true;
+    var k=s.e.filter(function(x){return x!==id});
+    if(k.length===s.e.length)return true;
+    if(!k.length)return false;
+    s.e=k; return true;
+  });
+  if(r.ev)delete r.ev[id];
+  if(!r.s.length&&!(r.ev&&Object.keys(r.ev).length))delete data[date];
+  save();
+}
+function dropEverywhere(id){
+  Object.keys(data).forEach(function(d){dropId(d,id)});
+  if(!sheet.hidden){history=[];layoutPad()}
+  renderMonth();
+}
+function moveId(date,id,nd){
+  var r=data[date]; if(!r||!r.ev||!r.ev[id])return false;
+  var mv=r.s.filter(function(s){return s.e&&s.e.length===1&&s.e[0]===id});
+  if(!mv.length)return false;                     /* ink shared by several events stays put */
+  r.s=r.s.filter(function(s){return mv.indexOf(s)<0});
+  var meta=r.ev[id]; delete r.ev[id];
+  var t=data[nd]||(data[nd]={a:r.a,s:[],ev:{}}); t.ev=t.ev||{}; t.s=t.s.concat(mv); t.ev[id]=meta;
+  if(!r.s.length&&!Object.keys(r.ev).length)delete data[date];
+  save(); return true;
+}
+/* a phone edited an event: new title or time drops the ink, a new day moves it */
+function applyState(date,id,st){
+  var r=data[date]; if(!r||!r.ev||!r.ev[id])return false;
+  var key=norm(st.title)+'|'+(st.allDay?'':st.start.slice(11,16));
+  if(key!==r.ev[id].k){dropId(date,id);return true}
+  var first=st.start.slice(0,10);
+  return first!==date?moveId(date,id,first):false;
+}
+function dateOf(id){var f=null;Object.keys(data).forEach(function(d){if(data[d].ev&&data[d].ev[id])f=d});return f}
+function reconcile(list,from,to){
+  var byId={}, missing=[], changed=false;
+  list.forEach(function(e){byId[e.id]=e});
+  Object.keys(data).forEach(function(date){
+    if(date<from||date>to)return;
+    var r=data[date]; if(!r||!r.ev)return;
+    Object.keys(r.ev).forEach(function(id){
+      if(!data[date]||!data[date].ev[id])return;
+      if(Date.now()-(data[date].ev[id].t||0)<30000)return;       /* just created: give Google a moment */
+      var e=byId[id];
+      if(!e){missing.push(id);return}
+      if(applyState(date,id,{title:e.title,start:e.start,allDay:e.allDay}))changed=true;
+    });
+  });
+  function refresh(){renderMonth();if(!sheet.hidden){history=[];layoutPad()}}
+  if(changed)refresh();
+  if(missing.length)post('/api/exists',{ids:missing.slice(0,50)}).then(function(r){
+    r.gone.forEach(function(id){Object.keys(data).forEach(function(d){dropId(d,id)})});
+    Object.keys(r.found).forEach(function(id){var d=dateOf(id);if(d)applyState(d,id,r.found[id])});
+    refresh();
+  }).catch(function(){});
+}
+
+/* ---- sending ---- */
 function toRows(date,lines){
   var have=(events[date]||[]).map(function(t){return norm(t.r)});
   return lines.map(function(l){
@@ -412,57 +517,84 @@ function toRows(date,lines){
 function createRows(list){
   return post('/api/create',{events:list.map(function(r){return {title:r.title.trim(),date:r.date,until:r.until||null,start:r.start,end:r.end}})});
 }
+function undoCreate(ids,date){
+  post('/api/undo',{ids:ids}).then(function(){
+    var r=data[date];
+    if(r){
+      r.s.forEach(function(s){if(s.e){var k=s.e.filter(function(x){return ids.indexOf(x)<0});if(k.length!==s.e.length)s.e=k.length?k:['-']}});
+      ids.forEach(function(i){if(r.ev)delete r.ev[i]}); save();
+    }
+    toast('Removed from Campden. Your writing is still on the page.'); renderMonth(); load();
+  }).catch(function(err){toast('Could not undo: '+err.message)});
+}
 function afterCreate(res,date){
   if(res.added){
-    var names=res.created.map(function(c){return c.title}).join(', ');
-    toast('Sent to Campden, '+pretty(date)+': '+names,res.created.map(function(c){return c.id}));
+    var ids=res.created.map(function(c){return c.id});
+    toast('Sent to Campden, '+pretty(date)+': '+res.created.map(function(c){return c.title}).join(', '),{label:'Undo',fn:function(){undoCreate(ids,date)}});
   }else toast('Nothing new to add on '+pretty(date)+'.');
   load();
 }
-/* Done saves the day: read it, and send it unless a line looks unsure (then ask) */
+/* Done saves the day: read the new writing, and send it unless a line looks unsure (then ask) */
 function autoSync(date,fg){
   var rec=data[date];
-  if(!rec||!rec.s.length||syncing[date]||!pending(date))return;
-  syncing[date]=true;
-  var mySig=sig(rec), img=inkImage(rec);
-  post('/api/read',{image:img.b64}).then(function(b){
-    if(!b.lines.length){sent[date]=mySig;saveSent();if(fg)toast('I could not read anything on '+pretty(date)+'.');return}
+  if(!rec||syncing[date]||!pending(date))return;
+  if(!fg&&skipBg[date])return;
+  syncing[date]=true; skipBg[date]=false;
+  var strokes=rec.s.filter(function(s){return !linked(s)}), key=sig(strokes), img=null;
+  var step=readCache[date]&&readCache[date].k===key?Promise.resolve({lines:readCache[date].lines}):
+    post('/api/read',{image:(img=inkImage({a:rec.a,s:strokes})).b64}).then(function(b){readCache[date]={k:key,lines:b.lines};return b});
+  step.then(function(b){
+    if(!b.lines.length){strokes.forEach(function(s){s.e=['-']});save();if(fg)toast('I could not read anything on '+pretty(date)+'.');return}
     if(b.lines.some(function(l){return l.unsure})){
-      if(fg)startReview(date,b.lines,img);
+      if(fg)startReview(date,b.lines,img||inkImage({a:rec.a,s:strokes}),strokes); else skipBg[date]=true;
       return;
     }
-    return createRows(toRows(date,b.lines)).then(function(res){sent[date]=mySig;saveSent();afterCreate(res,date)});
+    return createRows(toRows(date,b.lines)).then(function(res){delete readCache[date];linkInk(date,strokes,res.results);afterCreate(res,date)});
   }).catch(function(err){if(fg)toast('Not sent yet ('+pretty(date)+'): '+err.message+' I will retry.')})
   .then(function(){delete syncing[date];renderMonth()});
 }
 function retryAll(){
   Object.keys(data).forEach(function(d){if(pending(d)&&!(cur===d&&!sheet.hidden))autoSync(d,false)});
 }
+/* writing erased on the tablet: offer to remove the event too */
+function findEvent(id){var f=null;Object.keys(events).forEach(function(d){events[d].forEach(function(e){if(e.id===id)f=e})});return f}
+function askOrphans(date){
+  var r=data[date]; if(!r||!r.ev)return;
+  var have=idsOn(date), gone=Object.keys(r.ev).filter(function(i){return !have[i]});
+  if(!gone.length)return;
+  gone.forEach(function(i){delete r.ev[i]});
+  if(!r.s.length&&!Object.keys(r.ev).length)delete data[date];
+  save();
+  var names=gone.map(function(i){var e=findEvent(i);return e&&e.r}).filter(Boolean);
+  if(!names.length)return;
+  toast('You erased the writing for '+names.join(', ')+'. Delete it from Campden too?',{label:'Delete',fn:function(){
+    Promise.all(gone.map(function(i){return post('/api/delete',{id:i})})).then(function(){toast('Deleted from Campden.');load()})
+      .catch(function(err){toast('Could not delete: '+err.message)});
+  }});
+}
+function removeEvent(ev,btn){
+  post('/api/delete',{id:ev.id}).then(function(){
+    Object.keys(events).forEach(function(d){events[d]=events[d].filter(function(e){return e.id!==ev.id})});
+    dropEverywhere(ev.id); if(!sheet.hidden)renderList();
+    toast('Deleted '+ev.r+' from Campden.'); load();
+  }).catch(function(err){toast('Could not delete: '+err.message);if(btn)btn.disabled=false});
+}
 
+/* ---- the check sheet (only for lines I was unsure about) ---- */
 function setBusy(on){busy=on;$('revGo').disabled=on}
 function message(text,bad){var m=$('revMsg');m.textContent=text;m.className=bad?'bad':''}
-/* the review sheet: used for the multi-day button and for lines I was unsure about */
-function startReview(date,pre,img){
-  var rec=data[date]; if(!rec||!rec.s.length||busy)return;
-  img=img||inkImage(rec);
-  rows=[]; renderRows(); review.hidden=false; review.setAttribute('data-date',date);
+function startReview(date,lines,img,strokes){
+  if(busy)return;
+  reviewStrokes=strokes; rows=toRows(date,lines);
+  review.hidden=false; review.setAttribute('data-date',date);
   $('revTitle').textContent=day(date).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
-  $('revImg').src=img.url; $('revGo').hidden=true;
-  function show(lines){
-    if(review.hidden||review.getAttribute('data-date')!==date)return;
-    rows=toRows(date,lines);
-    if(!rows.length)message('I could not read any words. Cancel and try writing a little bigger.',true);
-    else message('Check this before it goes on the calendar. Tap a title to fix it, or tap Until… for an event over several days.');
-    renderRows(); $('revGo').hidden=!rows.length; updateGo();
-  }
-  $('revCancel').focus();
-  if(pre){show(pre);return}
-  message('Reading your handwriting…'); setBusy(true);
-  post('/api/read',{image:img.b64}).then(function(b){show(b.lines)}).catch(function(err){message(err.message,true)}).then(function(){setBusy(false)});
+  $('revImg').src=img.url;
+  message('I was not sure about a line. Check this before it goes on the calendar. Tap a title to fix it.');
+  renderRows(); $('revGo').hidden=false; updateGo(); $('revCancel').focus();
 }
 function updateGo(){
   var n=rows.filter(function(r){return r.on&&r.title.trim()}).length;
-  $('revGo').textContent=n?'Add '+n+(n===1?' event':' events')+' to Campden':'Nothing to add'; $('revGo').disabled=busy||!n;
+  $('revGo').textContent=n?'Add '+n+(n===1?' event':' events')+' to Campden':'Skip these lines'; $('revGo').disabled=busy;
 }
 function renderRows(){
   var ul=$('rows'); ul.innerHTML='';
@@ -481,14 +613,15 @@ function renderRows(){
       if(r.start){var x=document.createElement('button');x.textContent='All day';x.onclick=function(){r.start=null;r.end=null;renderRows()};li.appendChild(x)}
     }
     var u=document.createElement('button'); u.textContent=r.until?'Until '+pretty(r.until):'Until…';
-    u.onclick=function(){openPicker(r)}; li.appendChild(u);
+    u.onclick=function(){openPicker(r,function(v){r.until=v;if(v){r.start=null;r.end=null}renderRows()})}; li.appendChild(u);
     var note=r.dup?'Already on Campden, so it is switched off.':(r.unsure?'I am not sure I read this one right.':'');
     if(note){var sm=document.createElement('small');sm.textContent=note;li.appendChild(sm)}
     ul.appendChild(li);
   });
 }
-function openPicker(r){
-  pickRow=r; pickView=day(r.date); pickView.setDate(1);
+/* the "Until…" day picker: cb gets the chosen last day, or null for "just this day" */
+function openPicker(r,cb){
+  pickRow=r; pickCb=cb; pickView=day(r.date); pickView.setDate(1);
   $('pickMsg').textContent='Tap the last day of "'+r.title+'". It starts '+pretty(r.date)+'.';
   picker.hidden=false; drawPicker(); $('pcancel').focus();
 }
@@ -502,32 +635,33 @@ function drawPicker(){
     if(d.getMonth()!==pickView.getMonth()){b.style.visibility='hidden';b.disabled=true}
     b.textContent=d.getDate(); b.disabled=b.disabled||s<=pickRow.date;
     b.setAttribute('aria-pressed',s===pickRow.until); b.setAttribute('aria-label',d.toDateString());
-    b.onclick=function(v){return function(){pickRow.until=v;pickRow.start=null;pickRow.end=null;picker.hidden=true;renderRows()}}(s);
+    b.onclick=function(v){return function(){picker.hidden=true;pickCb(v)}}(s);
     g.appendChild(b);
   }
 }
 $('pprev').onclick=function(){pickView.setMonth(pickView.getMonth()-1);drawPicker()};
 $('pnext').onclick=function(){pickView.setMonth(pickView.getMonth()+1);drawPicker()};
-$('pnone').onclick=function(){pickRow.until=null;picker.hidden=true;renderRows()};
+$('pnone').onclick=function(){picker.hidden=true;pickCb(null)};
 $('pcancel').onclick=function(){picker.hidden=true};
-$('multi').onclick=function(){startReview(cur)};
-$('revCancel').onclick=function(){if(busy&&!$('revGo').hidden)return;review.hidden=true;picker.hidden=true;busy=false};
+$('revCancel').onclick=function(){if(busy)return;review.hidden=true;picker.hidden=true};
 $('revGo').onclick=function(){
-  var date=review.getAttribute('data-date'), chosen=rows.filter(function(r){return r.on&&r.title.trim()});
-  if(!chosen.length||busy)return;
+  var date=review.getAttribute('data-date');
+  var send=rows.filter(function(r){return (r.on||r.dup)&&r.title.trim()}), n=rows.filter(function(r){return r.on&&r.title.trim()}).length;
+  if(busy)return;
+  if(!send.length){reviewStrokes.forEach(function(s){s.e=['-']});save();review.hidden=true;renderMonth();return}
   setBusy(true); message('Adding to Campden…');
-  createRows(chosen).then(function(res){
-      if(data[date]){sent[date]=sig(data[date]);saveSent()}
-      review.hidden=true; afterCreate(res,date); renderMonth();
-    })
-    .catch(function(err){message(err.message,true);load()})
-    .then(function(){setBusy(false);updateGo()});
+  createRows(send).then(function(res){
+    var k=0, results=rows.map(function(r){return send.indexOf(r)>=0?res.results[k++]:{id:'-'}});
+    delete readCache[date]; linkInk(date,reviewStrokes,results);
+    review.hidden=true; afterCreate(res,date); renderMonth();
+  }).catch(function(err){message(err.message,true);load()})
+  .then(function(){setBusy(false);updateGo()});
 };
 
 $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
-$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;renderMonth();autoSync(cur,true)};
+$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;var d=cur;askOrphans(d);renderMonth();autoSync(d,true)};
 $('prev').onclick=function(){view.setMonth(view.getMonth()-1);renderMonth();load()};
 $('next').onclick=function(){view.setMonth(view.getMonth()+1);renderMonth();load()};
 $('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth();load()};

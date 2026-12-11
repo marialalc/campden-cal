@@ -30,6 +30,9 @@ const ROUTES = {
   '/api/read': { method: 'POST', run: (request, url, env) => readInk(request, env) },
   '/api/create': { method: 'POST', run: (request, url, env) => createEvents(request, env) },
   '/api/undo': { method: 'POST', run: (request, url, env) => undoEvents(request, env) },
+  '/api/delete': { method: 'POST', run: (request, url, env) => deleteEvent(request, env) },
+  '/api/extend': { method: 'POST', run: (request, url, env) => extendEvent(request, env) },
+  '/api/exists': { method: 'POST', run: (request, url, env) => checkEvents(request, env) },
 };
 
 function fail(message, status) {
@@ -245,11 +248,14 @@ async function createEvents(request, env) {
   const known = {};
   for (const d of new Set(payloads.map((p) => p.date))) known[d] = await titlesOn(d, base, token);
   const created = [];
+  const results = [];
   let skipped = 0;
   for (const p of payloads) {
     const key = normalize(p.title);
-    if (known[p.date].has(key)) {
+    const hit = known[p.date].get(key);
+    if (hit) {
       skipped++;
+      results.push({ id: hit.id, title: p.title, time: hit.time, created: false });
       continue;
     }
     const res = await fetch(base, {
@@ -264,10 +270,12 @@ async function createEvents(request, env) {
       throw new Error((created.length ? 'Added ' + created.length + ' of ' + payloads.length + ', then: ' : '') + why);
     }
     const made = await res.json();
-    known[p.date].add(key);
+    const time = p.body.start.dateTime ? p.body.start.dateTime.slice(11, 16) : '';
+    known[p.date].set(key, { id: made.id, time });
     created.push({ id: made.id, title: p.title });
+    results.push({ id: made.id, title: p.title, time, created: true });
   }
-  return { added: created.length, skipped, created };
+  return { added: created.length, skipped, created, results };
 }
 
 function calendarUrl(env) {
@@ -289,7 +297,7 @@ async function titlesOn(date, base, token) {
   const res = await fetch(base + '?' + query, { headers: { authorization: 'Bearer ' + token } });
   if (res.status === 404) throw new Error('Calendar not found: check CALENDAR_ID');
   if (!res.ok) throw new Error('Google Calendar said ' + res.status);
-  const titles = new Set();
+  const titles = new Map();
   for (const e of (await res.json()).items || []) {
     const first = (e.start.date || e.start.dateTime).slice(0, 10);
     const endRaw = e.end.date || e.end.dateTime;
@@ -299,7 +307,9 @@ async function titlesOn(date, base, token) {
       t.setUTCDate(t.getUTCDate() - 1);
       last = t.toISOString().slice(0, 10);
     }
-    if (first <= date && date <= last) titles.add(normalize(e.summary || ''));
+    if (first <= date && date <= last) {
+      titles.set(normalize(e.summary || ''), { id: e.id, time: e.start.dateTime ? e.start.dateTime.slice(11, 16) : '' });
+    }
   }
   return titles;
 }
@@ -326,6 +336,73 @@ async function undoEvents(request, env) {
     removed++;
   }
   return { removed };
+}
+
+// ---------- Delete, stretch, and check events ----------
+
+const EVENT_ID = /^[A-Za-z0-9_-]{1,100}$/;
+
+function needSecrets(env) {
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+}
+
+function googleWhy(res) {
+  if (res.status === 403) return 'Google says the robot may not change this event. In Campden sharing, set the robot to "Make changes to events"';
+  if (res.status === 404) return 'Calendar not found: check CALENDAR_ID';
+  return 'Google Calendar said ' + res.status;
+}
+
+async function deleteEvent(request, env) {
+  needSecrets(env);
+  const body = await readJson(request);
+  if (!EVENT_ID.test(body.id || '')) throw fail('Bad request', 400);
+  const res = await fetch(calendarUrl(env) + '/' + body.id, {
+    method: 'DELETE',
+    headers: { authorization: 'Bearer ' + (await accessToken(env)) },
+  });
+  if (!res.ok && res.status !== 410 && res.status !== 404) throw new Error(googleWhy(res));
+  return { removed: true };
+}
+
+// Make an all-day event run until a later day.
+async function extendEvent(request, env) {
+  needSecrets(env);
+  const body = await readJson(request);
+  if (!EVENT_ID.test(body.id || '') || !/^\d{4}-\d{2}-\d{2}$/.test(body.until || '')) throw fail('Bad request', 400);
+  const headers = { authorization: 'Bearer ' + (await accessToken(env)), 'content-type': 'application/json' };
+  const url = calendarUrl(env) + '/' + body.id;
+  const got = await fetch(url, { headers });
+  if (!got.ok) throw new Error(got.status === 404 ? 'That event no longer exists' : googleWhy(got));
+  const ev = await got.json();
+  if (!ev.start || !ev.start.date) throw fail('Only all-day events can be stretched', 400);
+  if (body.until <= ev.start.date) throw fail('The last day must be after the first day', 400);
+  const t = new Date(body.until + 'T12:00:00Z');
+  t.setUTCDate(t.getUTCDate() + 1);
+  const res = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ end: { date: t.toISOString().slice(0, 10) } }) });
+  if (!res.ok) throw new Error(googleWhy(res));
+  return { ok: true };
+}
+
+// Which of these events still exist, and what do they look like now?
+async function checkEvents(request, env) {
+  needSecrets(env);
+  const body = await readJson(request);
+  const ids = Array.isArray(body.ids) ? body.ids : [];
+  if (!ids.length || ids.length > 50 || !ids.every((id) => EVENT_ID.test(id))) throw fail('Bad request', 400);
+  const headers = { authorization: 'Bearer ' + (await accessToken(env)) };
+  const base = calendarUrl(env);
+  const gone = [];
+  const found = {};
+  for (const id of ids) {
+    const res = await fetch(base + '/' + id, { headers });
+    if (res.status === 404 || res.status === 410) { gone.push(id); continue; }
+    if (!res.ok) throw new Error(googleWhy(res));
+    const ev = await res.json();
+    if (ev.status === 'cancelled') { gone.push(id); continue; }
+    found[id] = { title: ev.summary || '', start: ev.start.date || ev.start.dateTime, allDay: Boolean(ev.start.date) };
+  }
+  return { gone, found };
 }
 
 async function accessToken(env) {
