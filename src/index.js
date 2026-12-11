@@ -65,6 +65,7 @@ async function listEvents(url, env) {
       start: e.start.date || e.start.dateTime,
       end: e.end.date || e.end.dateTime,
       allDay: Boolean(e.start.date),
+      creator: (e.creator && e.creator.email) || '',
     })),
   };
 }
@@ -99,4 +100,4 @@ async function accessToken(env) {
   const body = await res.json();
   cached = { token: body.access_token, expires: now + body.expires_in };
   return cached.token;
- }
+}
