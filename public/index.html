@@ -18,7 +18,7 @@
 :root{
   color-scheme:dark;
   --paper:#2b221d; --desk:#1b1512; --rule:#4d3e34; --text:#f0e2cf; --muted:#b9a490;
-  --maria:#f0b44c; --him:#ee7d66; --both:#aec47c; /* amber = Maria's phone, coral = Jérémie's phone, green = the tablet */
+  --maria:#f0b44c; --him:#ee7d66; --both:#aec47c; --mail:#86b3dc; /* amber = Maria's phone, coral = Jérémie's phone, green = the tablet, blue = email */
   --display:'Bricolage Grotesque','Avenir Next',Helvetica,sans-serif;
 }
 html,body{height:100%}
@@ -69,6 +69,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 .chip.m,.seg.m,#list li.m{background:var(--maria);color:#1b1512}
 .chip.j,.seg.j,#list li.j{background:var(--him);color:#1b1512}
 .chip.b,.seg.b,#list li.b{background:var(--both);color:#1b1512}
+.chip.e,.seg.e,#list li.e{background:var(--mail);color:#1b1512}
 .chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
   background:var(--rule);color:var(--text);border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #list{margin:8px 0 0;padding:0;list-style:none;max-height:30%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
@@ -143,6 +144,7 @@ canvas.seg{padding:0;border-radius:0;background:none}
     <span class="key"><i style="background:var(--maria)"></i>Maria's phone</span>
     <span class="key"><i style="background:var(--him)"></i>Jérémie's phone</span>
     <span class="key"><i style="background:var(--both)"></i>Tablet</span>
+    <span class="key"><i style="background:var(--mail)"></i>Email</span>
   </p>
   <div class="week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
   <div id="grid"></div>
@@ -219,7 +221,7 @@ function drawStroke(x,s,scale,ox,minW,ink,fixed){
 
 var events={};   /* date -> events from Google Calendar */
 var PEOPLE={'marialalc@gmail.com':'m','pilon.jeremie@gmail.com':'j'};
-function who(c){c=(c||'').toLowerCase();if(PEOPLE[c])return PEOPLE[c];if(/gserviceaccount\.com$/.test(c))return 'b';return ''}
+function who(c,src){if(src==='email')return 'e';c=(c||'').toLowerCase();if(PEOPLE[c])return PEOPLE[c];if(/gserviceaccount\.com$/.test(c))return 'b';return ''}
 function day(str){var p=str.split('-');return new Date(+p[0],p[1]-1,+p[2])}
 function shift(str,n){var d=day(str);d.setDate(d.getDate()+n);return iso(d)}
 /* first and last day an event covers (all-day end dates are exclusive, and so is an end at midnight) */
@@ -232,7 +234,7 @@ function spanOf(e){
 var spans=[];
 function spansOf(list){
   return list.filter(function(e){var s=spanOf(e);return e.allDay&&s[1]>s[0]}).map(function(e){
-    var s=spanOf(e); return {id:e.id,title:e.title,first:s[0],last:s[1],w:who(e.creator),wall:e.wall};
+    var s=spanOf(e); return {id:e.id,title:e.title,first:s[0],last:s[1],w:who(e.creator,e.src),wall:e.wall};
   });
 }
 function dIndex(d,from){return Math.round((day(d)-day(from))/864e5)}
@@ -242,7 +244,7 @@ function byDay(list){
     var sp=spanOf(e), first=sp[0], last=sp[1], bar=!!e.allDay&&last>first;
     for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
       var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
-      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall,allDay:e.allDay,first:first,d:d,bar:bar});
+      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator,e.src),wall:e.wall,allDay:e.allDay,first:first,d:d,bar:bar});
     }
   });
   return map;

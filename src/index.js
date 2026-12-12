@@ -4,7 +4,9 @@
 //   GOOGLE_SERVICE_ACCOUNT  the whole JSON key file
 //   CALENDAR_ID             the Campden calendar ID
 //   ANTHROPIC_API_KEY       the Claude API key
-// Optional: CLAUDE_MODEL (defaults to claude-haiku-5-5)
+// Optional: CLAUDE_MODEL (handwriting, defaults to claude-haiku-5-5), CLAUDE_EMAIL_MODEL (email, defaults to claude-sonnet-5-5),
+//           EMAIL_ALLOWED (comma list, defaults to the two household addresses), EMAIL_AUTH ("relaxed" skips the sender-verification check)
+import { handleEmail } from './email.js';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const TIMEZONE = 'America/Toronto';
@@ -22,6 +24,12 @@ export default {
     } catch (err) {
       return json({ error: err.message }, err.status || 500);
     }
+  },
+
+  // Mail sent to the Campden address (Cloudflare Email Routing -> this Worker). See email.js.
+  async email(message, env) {
+    const { EmailMessage } = await import('cloudflare:email');
+    await handleEmail(message, env, { insertEvents, EmailMessage });
   },
 };
 
@@ -105,6 +113,7 @@ async function listEvents(url, env) {
       allDay: Boolean(e.start.date),
       creator: (e.creator && e.creator.email) || '',
       wall: Boolean(e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.wall),
+      src: (e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.src) || '',
     })),
   };
 }
@@ -206,10 +215,14 @@ async function claudeError(res) {
 // ---------- Lines -> Google events ----------
 
 async function createEvents(request, env) {
+  const body = await readJson(request);
+  return insertEvents(env, Array.isArray(body.events) ? body.events : [], '');
+}
+
+// source: '' for the page, 'email' for mail; it is stored on the event so the page can colour it.
+async function insertEvents(env, list, source) {
   if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
   if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
-  const body = await readJson(request);
-  const list = Array.isArray(body.events) ? body.events : [];
   if (!list.length || list.length > 20) throw fail('Bad request', 400);
   const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
   const plus = (d, n) => {
@@ -227,7 +240,11 @@ async function createEvents(request, env) {
     if (!title || !isDate(e.date)) throw fail('Bad request', 400);
     const until = isDate(e.until) && e.until > e.date ? e.until : null;
     if (until && plus(e.date, 62) < until) throw fail('That event runs too long', 400);
-    const base = { summary: title, extendedProperties: { private: { wall: '1' } } };
+    const base = { summary: title, extendedProperties: { private: source === 'email' ? { wall: '1', src: 'email' } : { wall: '1' } } };
+    const where = String(e.location || '').trim().slice(0, 200);
+    if (where) base.location = where;
+    const notes = String(e.notes || '').trim().slice(0, 300);
+    if (notes) base.description = notes;
     let body;
     if (until || !TIME.test(e.start || '')) {
       body = { ...base, start: { date: e.date }, end: { date: plus(until || e.date, 1) } };
