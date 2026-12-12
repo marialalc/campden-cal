@@ -455,7 +455,14 @@ async function readEvents(env, src, subject) {
       messages: [{ role: 'user', content }],
     }),
   });
-  if (!res.ok) throw new Error('Claude status ' + res.status);
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const e = (await res.json()).error || {};
+      detail = [e.type, e.message].filter(Boolean).join(': ');
+    } catch {}
+    throw new Error('Claude status ' + res.status + (detail ? ' (' + detail + ')' : ''));
+  }
   const block = ((await res.json()).content || []).find((b) => b.type === 'tool_use');
   if (!block || !block.input || !Array.isArray(block.input.events)) throw new Error('no tool result');
   return validate(block.input, today);
@@ -503,7 +510,7 @@ function oneLine(s) {
 }
 
 function safeReason(err) {
-  return oneLine((err && err.message) || 'error').replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 120);
+  return oneLine((err && err.message) || 'error').replace(/sk-[A-Za-z0-9_-]+/g, '[key]').slice(0, 300);
 }
 
 function when(e) {
@@ -545,6 +552,6 @@ async function reply(mail, body) {
     ];
     await message.reply(new deps.EmailMessage(to, from, lines.join('\r\n')));
   } catch (err) {
-    console.log('email: reply failed: ' + safeReason(err));
+    console.log('email: reply failed (' + (mail.messageId ? 'threaded' : 'no message id') + '): ' + safeReason(err));
   }
 }
