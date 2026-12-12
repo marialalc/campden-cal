@@ -811,7 +811,12 @@ $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
 $('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;var d=cur;if(data[d]&&!pending(d)){delete data[d].range;save()}sessionRange=null;askOrphans(d);renderMonth();autoSync(d,true)};
-function go(n){view.setMonth(view.getMonth()+n);renderMonth();load()}
+function go(n){
+  view.setMonth(view.getMonth()+n); renderMonth(); load();
+  /* the new month slides in from the bottom when going forward, from the top when going back */
+  if(grid.animate&&!(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches))
+    grid.animate([{transform:'translateY('+(n>0?'':'-')+'28%)',opacity:0},{transform:'none',opacity:1}],{duration:260,easing:'cubic-bezier(.2,.8,.3,1)'});
+}
 $('prev').onclick=function(){go(-1)};
 $('next').onclick=function(){go(1)};
 $('refresh').onclick=function(){$('note').textContent='Refreshing…';load();retryAll()};
@@ -867,7 +872,7 @@ grid.addEventListener('pointerup',function(e){
     return;
   }
   if(sw.type==='mouse')return;
-  if(Math.abs(dy)>70&&Math.abs(dy)>1.5*Math.abs(dx)&&dt<900){noClickUntil=Date.now()+400;go(dy>0?1:-1);return}
+  if(Math.abs(dy)>70&&Math.abs(dy)>1.5*Math.abs(dx)&&dt<900){noClickUntil=Date.now()+400;go(dy<0?1:-1);return}
   /* a plain tap opens the day right away; some touch browsers do not send a click after a swipe gesture */
   var cell=e.target.closest&&e.target.closest('.day');
   if(cell&&Math.abs(dx)<12&&Math.abs(dy)<12)tapDay(day(cell.getAttribute('data-date')));
