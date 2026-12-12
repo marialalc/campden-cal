@@ -4,5 +4,6 @@
   "compatibility_date": "2026-12-01",
   "assets": { "directory": "./public", "binding": "ASSETS" },
   "observability": { "enabled": true },
-  "vars": { "CLAUDE_EMAIL_MODEL": "claude-haiku-5-5" }
+  "vars": { "CLAUDE_EMAIL_MODEL": "claude-haiku-5-5" },
+  "send_email": [{ "name": "EMAIL" }]
 }
