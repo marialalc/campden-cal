@@ -33,12 +33,19 @@ button:disabled{opacity:.4}
 #app{height:100%;min-height:420px;display:flex;flex-direction:column;padding-block:12px}
 header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between}
 h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
-.nav button{margin-left:6px}
+.nav{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end}
+.sync{display:flex;align-items:center;gap:10px;margin-right:40px;min-width:0}
+.steps button+button{margin-left:6px}
+#refresh{padding:0;width:44px;display:inline-flex;align-items:center;justify-content:center}
+#refresh svg{width:22px;height:22px;display:block}
+#refresh.spin svg{animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#refresh.spin svg{animation:none}}
 .hint{margin:4px 0 10px;font-size:14px;color:var(--muted)}
 .key{display:inline-block;margin-right:12px;white-space:nowrap}
 .key i{display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:5px}
 .week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:13px;color:var(--muted);text-align:center;padding-bottom:4px}
-#grid{touch-action:none;flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);
+#grid{position:relative;touch-action:none;flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);
   background:var(--rule);grid-gap:1px;border:1px solid var(--rule)}
 .day{position:relative;background:var(--paper);border:0;border-radius:0;padding:0;min-width:0;min-height:0;overflow:hidden}
 .day.out{background:var(--desk)}
@@ -59,9 +66,9 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #stage{flex:1;min-height:0;margin-top:12px;display:flex;align-items:flex-start;justify-content:center}
 #pad{background:var(--paper);border:1px solid var(--rule);touch-action:none;display:block}
 .chips{position:absolute;left:2px;right:2px;bottom:2px;pointer-events:none;text-align:left}
-.chip.m,#list li.m{background:var(--maria);color:#1b1512}
-.chip.j,#list li.j{background:var(--him);color:#1b1512}
-.chip.b,#list li.b{background:var(--both);color:#1b1512}
+.chip.m,.seg.m,#list li.m{background:var(--maria);color:#1b1512}
+.chip.j,.seg.j,#list li.j{background:var(--him);color:#1b1512}
+.chip.b,.seg.b,#list li.b{background:var(--both);color:#1b1512}
 .chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
   background:var(--rule);color:var(--text);border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #list{margin:8px 0 0;padding:0;list-style:none;max-height:30%;overflow:auto;font:15px/1.4 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
@@ -69,7 +76,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #list li span{flex:1;min-width:0}
 #list li button{min-height:40px;min-width:84px;padding:4px 12px;background:rgba(27,21,18,.18);border-color:rgba(27,21,18,.45);font-size:14px}
 #list li button[data-sure]{background:var(--him);color:#1b1512;border-color:var(--him);font-weight:700}
-#note{cursor:pointer}
+#note{cursor:pointer;font-size:14px;color:var(--muted);max-width:300px}
 input{font:inherit;font-size:17px;color:var(--text);background:var(--desk);border:1px solid var(--rule);border-radius:4px;min-height:44px;padding:6px 10px;
   -webkit-user-select:text;user-select:text;min-width:0}
 input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
@@ -102,6 +109,17 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 #pgrid button{padding:0}
 #pgrid button[aria-pressed="true"]{background:var(--both);border-color:var(--both);color:#1b1512}
 .pweek{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;max-width:520px;text-align:center;color:var(--muted);font-size:13px}
+.day.sel{background-image:linear-gradient(rgba(240,226,207,.09),rgba(240,226,207,.09));box-shadow:inset 0 0 0 1px rgba(240,226,207,.22)}
+.day.selfirst{background-image:linear-gradient(rgba(240,226,207,.15),rgba(240,226,207,.15));box-shadow:inset 0 0 0 1px rgba(240,226,207,.38)}
+.num{z-index:3}
+.seg{position:absolute;z-index:2;pointer-events:none;box-sizing:border-box;height:16px;padding:0 6px;border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;
+  background:var(--rule);color:var(--text);font:600 12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
+.seg.cs{border-top-left-radius:0;border-bottom-left-radius:0}
+.seg.ce{border-top-right-radius:0;border-bottom-right-radius:0}
+canvas.seg{padding:0;border-radius:0;background:none}
+#pill{position:fixed;z-index:4;pointer-events:none;padding:5px 14px;border-radius:16px;background:var(--text);color:var(--paper);font:700 14px/20px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;white-space:nowrap;box-shadow:0 3px 12px rgba(0,0,0,.45)}
+#rangebar{display:flex;align-items:center;gap:6px;width:fit-content;max-width:100%;margin-top:8px;padding:0 0 0 14px;border-radius:4px;background:rgba(240,226,207,.09);border:1px solid rgba(240,226,207,.22);font:15px/1.3 -apple-system,BlinkMacSystemFont,Helvetica,sans-serif}
+#rangebar button{background:none;border:0;font-size:22px;min-width:44px;padding:0}
 .pnav{display:flex;align-items:center;gap:8px;max-width:520px;justify-content:space-between}
 
 </style>
@@ -110,17 +128,21 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
   <header>
     <h1 id="title">Calendar</h1>
     <div class="nav">
-      <button id="prev" aria-label="Previous month">&#8249;</button>
-      <button id="refresh">Refresh</button>
-      <button id="now">Today</button>
-      <button id="next" aria-label="Next month">&#8250;</button>
+      <div class="sync">
+        <button id="refresh" aria-label="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg></button>
+        <span id="note" role="status"></span>
+      </div>
+      <div class="steps">
+        <button id="prev" aria-label="Previous month">&#8249;</button>
+        <button id="now">Today</button>
+        <button id="next" aria-label="Next month">&#8250;</button>
+      </div>
     </div>
   </header>
   <p class="hint">
     <span class="key"><i style="background:var(--maria)"></i>Maria's phone</span>
     <span class="key"><i style="background:var(--him)"></i>Jérémie's phone</span>
     <span class="key"><i style="background:var(--both)"></i>Tablet</span>
-    <span id="note" role="status"></span>
   </p>
   <div class="week"><span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span></div>
   <div id="grid"></div>
@@ -128,6 +150,7 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
 
 <div id="sheet" role="dialog" aria-labelledby="dayTitle" hidden>
   <div class="bar"><h2 id="dayTitle"></h2><div class="acts"><button id="done">Done</button></div></div>
+  <div id="rangebar" hidden><span id="rangeText"></span><button id="rangeX" aria-label="Clear the last day, make it a one-day event">&times;</button></div>
   <div class="tools">
     <div class="group" role="group" aria-label="Edit">
     <button id="erase" aria-pressed="false">Eraser</button>
@@ -139,6 +162,7 @@ input:focus-visible{outline:3px solid var(--maria);outline-offset:2px}
   <div id="stage"><canvas id="pad" aria-label="Writing area for this day"></canvas></div>
 </div>
 
+<div id="pill" hidden></div>
 <div id="toast" role="status" hidden><span id="toastText"></span><button id="toastUndo" hidden>Undo</button></div>
 
 <div id="review" class="panel" role="dialog" aria-labelledby="revTitle" hidden>
@@ -198,15 +222,27 @@ var PEOPLE={'marialalc@gmail.com':'m','pilon.jeremie@gmail.com':'j'};
 function who(c){c=(c||'').toLowerCase();if(PEOPLE[c])return PEOPLE[c];if(/gserviceaccount\.com$/.test(c))return 'b';return ''}
 function day(str){var p=str.split('-');return new Date(+p[0],p[1]-1,+p[2])}
 function shift(str,n){var d=day(str);d.setDate(d.getDate()+n);return iso(d)}
+/* first and last day an event covers (all-day end dates are exclusive, and so is an end at midnight) */
+function spanOf(e){
+  var f=e.start.slice(0,10), l=e.end.slice(0,10);
+  if(e.allDay||(e.end.slice(11,16)==='00:00'&&l>f))l=shift(l,-1);
+  return [f,l];
+}
+/* all-day events that cover several days are drawn as one bar across the month */
+var spans=[];
+function spansOf(list){
+  return list.filter(function(e){var s=spanOf(e);return e.allDay&&s[1]>s[0]}).map(function(e){
+    var s=spanOf(e); return {id:e.id,title:e.title,first:s[0],last:s[1],w:who(e.creator),wall:e.wall};
+  });
+}
+function dIndex(d,from){return Math.round((day(d)-day(from))/864e5)}
 function byDay(list){
   var map={};
   list.forEach(function(e){
-    var first=e.start.slice(0,10), last=e.end.slice(0,10);
-    /* all-day end dates are exclusive, and so is an end at midnight */
-    if(e.allDay||(e.end.slice(11,16)==='00:00'&&last>first))last=shift(last,-1);
+    var sp=spanOf(e), first=sp[0], last=sp[1], bar=!!e.allDay&&last>first;
     for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
       var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
-      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall,allDay:e.allDay,first:first,d:d});
+      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator),wall:e.wall,allDay:e.allDay,first:first,d:d,bar:bar});
     }
   });
   return map;
@@ -214,17 +250,19 @@ function byDay(list){
 var request=0, flash='';
 function load(){
   var mine=++request;
+  $('refresh').classList.add('spin');
   var start=new Date(view.getFullYear(),view.getMonth(),1-view.getDay());
   var from=iso(start), to=shift(from,41);
   fetch('/api/events?from='+from+'&to='+to,{credentials:'same-origin',cache:'no-store'})
     .then(function(r){return r.json()})
     .then(function(body){
       if(mine!==request)return;
+      $('refresh').classList.remove('spin');
       if(body.error){$('note').textContent=body.error;return}
       $('note').textContent=flash||('Updated '+new Date().toLocaleTimeString('en-CA',{hour:'2-digit',minute:'2-digit',hour12:false})); flash='';
-      events=byDay(body.events); reconcile(body.events,from,to); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
+      events=byDay(body.events); spans=spansOf(body.events); reconcile(body.events,from,to); renderMonth(); if(!sheet.hidden){renderList();layoutPad()}
     })
-    .catch(function(){if(mine===request)$('note').textContent='Not updating. Tap here to reload and sign in.'});
+    .catch(function(){if(mine===request){$('refresh').classList.remove('spin');$('note').textContent='Not updating. Tap here to reload and sign in.'}});
 }
 function renderList(){
   var list=$('list'); list.innerHTML='';
@@ -267,26 +305,32 @@ function renderMonth(){
     b.setAttribute('data-date',iso(d)); b.onclick=tapDay.bind(null,d);
     grid.appendChild(b); cells.push([b,iso(d)]);
   }
-  cells.forEach(function(it){
-    var w=it[0].clientWidth-4, h=it[0].clientHeight-27;
+  var L={reserve:[],drawn:{},brIds:{},segs:[]};
+  if(cells.length&&cells[0][0].clientHeight>40)L=layoutBars(cells,cells[0][0].clientHeight,cells[0][0].clientWidth);
+  cells.forEach(function(it,idx){
+    var rs=L.reserve[Math.floor(idx/7)]||0, date=it[1];
+    var w=it[0].clientWidth-4, h=it[0].clientHeight-27-rs;
+    if(w>=10&&it[0].clientHeight-27>=10)cellAspect=(it[0].clientHeight-27)/w;
+    var all=events[date]||[], rec=ink(date), mine=rec?idsOn(date):{};
+    if(all.length)it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+all.map(function(x){return x.t}).join(', '));
     if(w<10||h<10)return;
-    cellAspect=h/w;
-    var all=events[it[1]]||[], rec=ink(it[1]), mine=rec?idsOn(it[1]):{};
+    /* multi-day events drawn as a bar or bracket are not repeated as chips; their handwriting sits on the bracket */
+    var shownAll=all.filter(function(t){return !(t.bar&&L.drawn[t.id+'|'+date])});
+    var here=rec?rec.s.filter(function(s){return !(s.e&&s.e.length===1&&L.brIds[s.e[0]])}):[];
     /* an event whose handwriting is on this day shows as a slim bar instead of repeating its text */
-    var bars=rec?all.filter(function(t){return mine[t.id]}):[], typed=rec?all.filter(function(t){return !mine[t.id]}):all;
+    var bars=here.length?shownAll.filter(function(t){return mine[t.id]}):[], typed=here.length?shownAll.filter(function(t){return !mine[t.id]}):shownAll;
     if(typed.length||bars.length){
-      var max=Math.max(1,Math.min(rec?2:4,Math.floor(h/18)));
+      var max=Math.max(1,Math.min(here.length?2:4,Math.floor(h/18)));
       var shown=typed.length>max?typed.slice(0,max-1).concat({t:'+'+(typed.length-max+1)+' more',w:''}):typed;
       var box=document.createElement('span'); box.className='chips';
       shown.forEach(function(t){var c=document.createElement('span');c.className='chip'+(t.w?' '+t.w:'');c.textContent=t.t;box.appendChild(c)});
       bars.slice(0,4).forEach(function(){var c=document.createElement('span');c.className='chip bar';box.appendChild(c)});
       it[0].appendChild(box);
       h=Math.max(12,h-shown.length*18-Math.min(bars.length,4)*8);
-      it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+all.map(function(x){return x.t}).join(', '));
     }
-    if(!rec)return;
-    var c=document.createElement('canvas'); it[0].appendChild(c);
-    var x=sizeCanvas(c,w,h), base=Math.min(w,h/rec.a), lay=packInk(rec.s), m=0.012;
+    if(!here.length)return;
+    var c=document.createElement('canvas'); c.style.top=(25+rs)+'px'; it[0].appendChild(c);
+    var x=sizeCanvas(c,w,h), base=Math.min(w,h/rec.a), lay=packInk(here), m=0.012;
     /* month view: lines are packed closer together, then the writing is enlarged to fill the cell (at most 3x) */
     var scale=Math.min(base*3,w/(lay.w+2*m),h/(lay.h+2*m));
     lay.items.forEach(function(it){
@@ -295,6 +339,80 @@ function renderMonth(){
       x.restore();
     });
   });
+}
+
+/* ---- multi-day events: a continuous bar (phone events) or a hand-drawn bracket carrying the tablet's own writing ---- */
+var BAR=16, BR=42, GAP=2, TOP0=27;
+function hash(str){var h=2166136261;for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function rnd(seed){return function(){seed=(seed+0x6D2B79F5)|0;var t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+/* the handwriting an event was made from, if this device still has it on the event's first day */
+function bracketInk(sp){
+  if(!sp.wall)return null;
+  var r=data[sp.first]; if(!r)return null;
+  var own=r.s.filter(function(k){return k.e&&k.e.length===1&&k.e[0]===sp.id});
+  return own.length?own:null;
+}
+function layoutBars(cells,cellH,cellW){
+  var rowsN=cells.length/7, g0=cells[0][1], gN=cells[cells.length-1][1], L={reserve:[],drawn:{},brIds:{},segs:[]};
+  var vis=spans.filter(function(sp){return sp.last>=g0&&sp.first<=gN}).sort(function(a,b){
+    return a.first<b.first?-1:a.first>b.first?1:a.last<b.last?1:a.last>b.last?-1:a.id<b.id?-1:1});
+  var avail=cellH-TOP0-34, brOK=cellH>=100;
+  for(var r=0;r<rowsN;r++){
+    var lanes=[], segs=[], used=0;
+    vis.forEach(function(sp){
+      var i0=dIndex(sp.first,g0)-r*7, i1=dIndex(sp.last,g0)-r*7;
+      if(i1<0||i0>6)return;
+      var c0=Math.max(0,i0), c1=Math.min(6,i1), br=brOK?bracketInk(sp):null, need=br?BR:BAR, li=-1;
+      for(var i=0;i<lanes.length;i++)if(lanes[i].end<c0){li=i;break}
+      if(li<0){
+        if(br&&used+BR+GAP>avail){br=null;need=BAR}
+        if(used+need+GAP>avail)return;                          /* no room: it stays a chip on each day */
+        li=lanes.length; lanes.push({end:-1,h:need}); used+=need+GAP;
+      }else if(need>lanes[li].h){
+        if(used+need-lanes[li].h>avail){br=null;need=BAR}else{used+=need-lanes[li].h;lanes[li].h=need}
+      }
+      lanes[li].end=c1;
+      segs.push({sp:sp,li:li,c0:c0,c1:c1,st:i0>=0,en:i1<=6,br:br,r:r});
+    });
+    var tops=[], t=TOP0; lanes.forEach(function(l){tops.push(t);t+=l.h+GAP});
+    L.reserve[r]=lanes.length?t-TOP0:0;
+    segs.forEach(function(sg){
+      for(var k=sg.c0;k<=sg.c1;k++)L.drawn[sg.sp.id+'|'+cells[r*7+k][1]]=1;
+      if(sg.br)L.brIds[sg.sp.id]=1;
+      var a=cells[r*7+sg.c0][0], z=cells[r*7+sg.c1][0], left=a.offsetLeft+(sg.st?4:0), right=z.offsetLeft+z.offsetWidth-(sg.en?4:0);
+      var top=cells[r*7][0].offsetTop+tops[sg.li], w=Math.max(8,right-left), el;
+      if(sg.br){
+        el=document.createElement('canvas'); el.className='seg'; el.setAttribute('aria-hidden','true');
+        drawBracket(el,sg,w,BR,cellW);
+      }else{
+        el=document.createElement('span'); el.className='seg '+(sg.sp.w||'')+(sg.st?'':' cs')+(sg.en?'':' ce'); el.textContent=sg.sp.title;
+      }
+      el.style.left=left+'px'; el.style.top=top+'px'; if(!sg.br)el.style.width=w+'px';
+      grid.appendChild(el);
+    });
+  }
+  return L;
+}
+/* a wobbly line with a tick at the true first and last day; the same event always gets the same wobble */
+function drawBracket(c,sg,w,h,cw){
+  var x=sizeCanvas(c,w,h), rn=rnd(hash(sg.sp.id)+sg.r*977), ly=h-9, x0=sg.st?5:1, x1=w-(sg.en?5:1);
+  var lay=packInk(sg.br), m=0.012, availH=h-18, sc=Math.min((w-12)/(lay.w+2*m),availH/(lay.h+2*m),cw*3);
+  var oy=2+Math.max(0,availH-(lay.h+2*m)*sc);
+  lay.items.forEach(function(it){
+    x.save(); x.translate(8-(lay.x-m)*sc,oy+(it.dy+m)*sc);
+    drawStroke(x,it.s,sc,0,0,null,1.8);
+    x.restore();
+  });
+  x.strokeStyle=INK; x.lineWidth=2.4; x.lineCap='round'; x.lineJoin='round';
+  var pts=[[x0,ly+(rn()-.5)*1.2]];
+  for(var gx=x0+14;gx<x1-7;gx+=14)pts.push([gx,ly+(rn()-.5)*2.4]);
+  pts.push([x1,ly+(rn()-.5)*1.2]);
+  x.beginPath(); x.moveTo(pts[0][0],pts[0][1]);
+  for(var i=1;i<pts.length-1;i++)x.quadraticCurveTo(pts[i][0],pts[i][1],(pts[i][0]+pts[i+1][0])/2,(pts[i][1]+pts[i+1][1])/2);
+  x.lineTo(pts[pts.length-1][0],pts[pts.length-1][1]); x.stroke();
+  function tick(tx,ty){x.beginPath();x.moveTo(tx+(rn()-.5)*1.6,ty-8);x.lineTo(tx+(rn()-.5)*1.6,ty+7);x.stroke()}
+  if(sg.st)tick(x0,pts[0][1]);
+  if(sg.en)tick(x1,pts[pts.length-1][1]);
 }
 
 /* lay the handwritten lines out one under another with only a small gap, for the month view */
@@ -327,14 +445,25 @@ function redraw(){
   $('clear').disabled=!strokes().length;
 }
 function strokes(){return data[cur]?data[cur].s:[]}
+var sessionRange=null;   /* last day of a multi-day event picked by dragging on the month; kept with the writing until it is sent */
 function setStrokes(list){
   var a=aspect(), prev=data[cur], ev=prev&&prev.ev;
-  if(list.length||(ev&&Object.keys(ev).length))data[cur]={a:a,s:list,ev:ev||{}}; else delete data[cur];
+  if(list.length||(ev&&Object.keys(ev).length)){data[cur]={a:a,s:list,ev:ev||{}}; if(sessionRange)data[cur].range=sessionRange}
+  else delete data[cur];
 }
-function openDay(d){
+function updateRangeBar(){
+  var b=$('rangebar'); if(!sessionRange){b.hidden=true;return}
+  $('rangeText').textContent='Until '+day(sessionRange).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'})+' \u00B7 '+(dIndex(sessionRange,cur)+1)+' days';
+  b.hidden=false;
+}
+$('rangeX').onclick=function(){sessionRange=null;if(data[cur]){delete data[cur].range;save()}updateRangeBar();layoutPad()};
+function openDay(d,rangeEnd){
   cur=iso(d); history=[]; live=null; padAspect=cellAspect;
+  var kept=data[cur]&&data[cur].range;
+  sessionRange=rangeEnd||(kept&&pending(cur)?kept:null);
+  if(data[cur]){if(sessionRange)data[cur].range=sessionRange;else delete data[cur].range;save()}
   $('dayTitle').textContent=d.toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
-  sheet.hidden=false; setErase(false); renderList(); layoutPad(); $('done').focus();
+  sheet.hidden=false; setErase(false); updateRangeBar(); renderList(); layoutPad(); $('done').focus();
 }
 function setErase(on){erasing=on; $('erase').setAttribute('aria-pressed',on)}
 
@@ -458,7 +587,7 @@ function clusters(strokes){
 function linkInk(date,strokes,results){
   var rec=data[date]; if(!rec)return;
   strokes=strokes.filter(function(s){return rec.s.indexOf(s)>=0});
-  rec.ev=rec.ev||{};
+  rec.ev=rec.ev||{}; delete rec.range;
   var now=Date.now(), ids=results.map(function(r){return r.id});
   results.forEach(function(r){if(r.id!=='-')rec.ev[r.id]={k:norm(r.title)+'|'+(r.time||''),t:now}});
   var groups=clusters(strokes);
@@ -527,11 +656,11 @@ function reconcile(list,from,to){
 }
 
 /* ---- sending ---- */
-function toRows(date,lines){
+function toRows(date,lines,range){
   var have=(events[date]||[]).map(function(t){return norm(t.r)});
   return lines.map(function(l){
     var dup=have.indexOf(norm(l.title))>=0;
-    return {title:l.title,start:l.start,end:l.end,until:null,unsure:l.unsure,dup:dup,on:!dup,date:date};
+    return {title:l.title,start:range?null:l.start,end:range?null:l.end,until:range||null,unsure:l.unsure,dup:dup,on:!dup,date:date};
   });
 }
 function createRows(list){
@@ -569,7 +698,7 @@ function autoSync(date,fg){
       if(fg)startReview(date,b.lines,img||inkImage({a:rec.a,s:strokes}),strokes); else skipBg[date]=true;
       return;
     }
-    return createRows(toRows(date,b.lines)).then(function(res){delete readCache[date];linkInk(date,strokes,res.results);afterCreate(res,date)});
+    return createRows(toRows(date,b.lines,rec.range)).then(function(res){delete readCache[date];linkInk(date,strokes,res.results);afterCreate(res,date)});
   }).catch(function(err){if(fg)toast('Not sent yet ('+pretty(date)+'): '+err.message+' I will retry.')})
   .then(function(){delete syncing[date];renderMonth()});
 }
@@ -594,7 +723,7 @@ function askOrphans(date){
 }
 function removeEvent(ev,btn){
   post('/api/delete',{id:ev.id}).then(function(){
-    Object.keys(events).forEach(function(d){events[d]=events[d].filter(function(e){return e.id!==ev.id})});
+    Object.keys(events).forEach(function(d){events[d]=events[d].filter(function(e){return e.id!==ev.id})}); spans=spans.filter(function(x){return x.id!==ev.id});
     dropEverywhere(ev.id); if(!sheet.hidden)renderList();
     toast('Deleted '+ev.r+' from Campden.'); load();
   }).catch(function(err){toast('Could not delete: '+err.message);if(btn)btn.disabled=false});
@@ -605,7 +734,7 @@ function setBusy(on){busy=on;$('revGo').disabled=on}
 function message(text,bad){var m=$('revMsg');m.textContent=text;m.className=bad?'bad':''}
 function startReview(date,lines,img,strokes){
   if(busy)return;
-  reviewStrokes=strokes; rows=toRows(date,lines);
+  reviewStrokes=strokes; rows=toRows(date,lines,data[date]&&data[date].range);
   review.hidden=false; review.setAttribute('data-date',date);
   $('revTitle').textContent=day(date).toLocaleDateString('en-CA',{weekday:'long',month:'long',day:'numeric'});
   $('revImg').src=img.url;
@@ -681,23 +810,70 @@ $('revGo').onclick=function(){
 $('erase').onclick=function(){setErase(!erasing)};
 $('undo').onclick=function(){if(history.length){setStrokes(history.pop());save();redraw()}};
 $('clear').onclick=function(){if(strokes().length){history.push(strokes());setStrokes([]);save();redraw()}};
-$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;var d=cur;askOrphans(d);renderMonth();autoSync(d,true)};
+$('done').onclick=function(){if(live)up(live.id);sheet.hidden=true;var d=cur;if(data[d]&&!pending(d)){delete data[d].range;save()}sessionRange=null;askOrphans(d);renderMonth();autoSync(d,true)};
 function go(n){view.setMonth(view.getMonth()+n);renderMonth();load()}
 $('prev').onclick=function(){go(-1)};
 $('next').onclick=function(){go(1)};
 $('refresh').onclick=function(){$('note').textContent='Refreshing…';load();retryAll()};
-/* swipe on the month: down for the next month, up for the previous one, one month per swipe */
-var swipe=null;
-grid.addEventListener('pointerdown',function(e){if(e.pointerType==='mouse')return;swipe={x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId}});
+/* gestures on the month. Pencil or mouse: drag across days to pick a range. Finger: touch and hold, then drag. A quick vertical swipe changes month. */
+var swipe=null, sel=null, holdTimer=0;
+function cellAt(x,y){var el=document.elementFromPoint(x,y),c=el&&el.closest&&el.closest('.day');return c&&grid.contains(c)?c:null}
+function fmt(d,mo){var t=day(d);return t.toLocaleDateString('en-CA',{weekday:'short'})+' '+t.getDate()+(mo?' '+t.toLocaleDateString('en-CA',{month:'short'}):'')}
+function selRange(){return sel.a<=sel.b?[sel.a,sel.b]:[sel.b,sel.a]}
+function paintSel(){
+  var r=selRange(), show=r[0]!==r[1]||sel.held, pill=$('pill');
+  [].forEach.call(grid.querySelectorAll('.day'),function(c){
+    var d=c.getAttribute('data-date'), on=show&&d>=r[0]&&d<=r[1];
+    c.classList.toggle('sel',on); c.classList.toggle('selfirst',on&&d===r[0]&&r[0]!==r[1]);
+  });
+  if(!show){pill.hidden=true;return}
+  var mo=day(r[0]).getMonth()!==day(r[1]).getMonth();
+  pill.textContent=r[0]===r[1]?fmt(r[0],0)+' · drag to the last day':fmt(r[0],mo)+' → '+fmt(r[1],mo)+' · '+(dIndex(r[1],r[0])+1)+' days';
+  pill.hidden=false;
+  var end=grid.querySelector('.day[data-date="'+sel.b+'"]').getBoundingClientRect(), pr=pill.getBoundingClientRect();
+  var top=end.top-pr.height-6; if(top<8)top=end.bottom+6;
+  pill.style.left=Math.max(8,Math.min(end.left,window.innerWidth-pr.width-8))+'px'; pill.style.top=top+'px';
+}
+function endSel(){
+  sel=null; $('pill').hidden=true;
+  [].forEach.call(grid.querySelectorAll('.sel'),function(c){c.classList.remove('sel','selfirst')});
+}
+function startSel(c,held){var d=c.getAttribute('data-date');sel={a:d,b:d,held:!!held};paintSel()}
+grid.addEventListener('pointerdown',function(e){
+  clearTimeout(holdTimer); if(sel)endSel();
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  swipe={x:e.clientX,y:e.clientY,t:Date.now(),id:e.pointerId,type:e.pointerType,moved:false};
+  var c=cellAt(e.clientX,e.clientY); if(!c)return;
+  if(e.pointerType==='mouse'||e.pointerType==='pen')startSel(c,false);
+  else holdTimer=setTimeout(function(){if(swipe&&swipe.id===e.pointerId&&!swipe.moved)startSel(c,true)},330);
+});
+grid.addEventListener('pointermove',function(e){
+  if(!swipe||swipe.id!==e.pointerId)return;
+  if(!sel){
+    if(Math.abs(e.clientX-swipe.x)>10||Math.abs(e.clientY-swipe.y)>10){swipe.moved=true;clearTimeout(holdTimer)}
+    return;
+  }
+  var c=cellAt(e.clientX,e.clientY); if(!c)return;
+  var d=c.getAttribute('data-date'); if(d!==sel.b){sel.b=d;paintSel()}
+});
 grid.addEventListener('pointerup',function(e){
   if(!swipe||swipe.id!==e.pointerId)return;
-  var dx=e.clientX-swipe.x, dy=e.clientY-swipe.y, dt=Date.now()-swipe.t; swipe=null;
+  var sw=swipe; swipe=null; clearTimeout(holdTimer);
+  var dx=e.clientX-sw.x, dy=e.clientY-sw.y, dt=Date.now()-sw.t;
+  if(sel){
+    var r=selRange(); endSel();
+    if(r[0]<r[1]){noClickUntil=Date.now()+600;openDay(day(r[0]),r[1]);return}
+    if(sw.type!=='mouse')tapDay(day(r[0]));                 /* a mouse click opens the day by itself */
+    return;
+  }
+  if(sw.type==='mouse')return;
   if(Math.abs(dy)>70&&Math.abs(dy)>1.5*Math.abs(dx)&&dt<900){noClickUntil=Date.now()+400;go(dy>0?1:-1);return}
   /* a plain tap opens the day right away; some touch browsers do not send a click after a swipe gesture */
   var cell=e.target.closest&&e.target.closest('.day');
   if(cell&&Math.abs(dx)<12&&Math.abs(dy)<12)tapDay(day(cell.getAttribute('data-date')));
 });
-grid.addEventListener('pointercancel',function(){swipe=null});
+grid.addEventListener('pointercancel',function(){swipe=null;clearTimeout(holdTimer);if(sel)endSel()});
+grid.addEventListener('contextmenu',function(e){e.preventDefault()});
 $('now').onclick=function(){today=new Date();view=new Date(today.getFullYear(),today.getMonth(),1);renderMonth();load()};
 $('note').onclick=function(){location.reload()};
 window.addEventListener('resize',function(){renderMonth();if(!sheet.hidden)layoutPad()});
