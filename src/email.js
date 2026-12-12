@@ -48,7 +48,7 @@ export async function handleEmail(message, env, deps) {
   // 2. Is it really them?
   const auth = checkAuth(head.headers, from);
   const relaxed = String(env.EMAIL_AUTH || '').toLowerCase() === 'relaxed';
-  const mail = { message, deps, from, subject: '', messageId: oneLine((first(head.headers, 'message-id') || '').slice(0, 200)) };
+  const mail = { message, deps, env, from, subject: '', messageId: oneLine((first(head.headers, 'message-id') || '').slice(0, 200)) };
   if (auth.verdict === 'fail') {
     await done();
     return log('dropped (failed authentication)');
@@ -530,7 +530,7 @@ const utf8b64 = (s) => {
 
 // Only ever sent to the verified sender, as a plain-text answer to their own email.
 async function reply(mail, body) {
-  const { message, deps, from } = mail;
+  const { message, deps, from, env } = mail;
   try {
     const to = oneLine(message.to);
     const domain = to.split('@')[1] || 'campden.invalid';
@@ -550,6 +550,17 @@ async function reply(mail, body) {
       '',
       utf8b64(body).replace(/.{76}/g, '$&\r\n'),
     ];
+    // Cloudflare refuses message.reply() for any email that is already part of a thread, and a
+    // forwarded email usually is. So the answer goes out as a fresh email through the EMAIL binding
+    // (free to addresses verified in Email Routing); message.reply() is only the fallback.
+    if (env.EMAIL && typeof env.EMAIL.send === 'function') {
+      try {
+        await env.EMAIL.send({ to: from, from: to, subject, text: body });
+        return;
+      } catch (err) {
+        console.log('email: send failed: ' + safeReason(err));
+      }
+    }
     await message.reply(new deps.EmailMessage(to, from, lines.join('\r\n')));
   } catch (err) {
     console.log('email: reply failed (' + (mail.messageId ? 'threaded' : 'no message id') + '): ' + safeReason(err));
