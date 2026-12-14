@@ -18,7 +18,7 @@
 :root{
   color-scheme:dark;
   --paper:#2b221d; --desk:#1b1512; --rule:#4d3e34; --text:#f0e2cf; --muted:#b9a490;
-  --event:#f0b44c; --maria:#f0b44c; --him:#ee7d66; --both:#aec47c; /* every event is amber (--event), whoever added it. --him and --both are only for the delete confirm, errors and the review panel. */
+  --event:#f0b44c; --maria:#f0b44c; --him:#ee7d66; --both:#f0b44c; /* amber everywhere: events, handwriting ink and the review panel (--both). --him (coral) is only for the delete confirm and errors. */
   --display:'Bricolage Grotesque','Avenir Next',Helvetica,sans-serif;
 }
 html,body{height:100%}
@@ -174,7 +174,7 @@ canvas.seg{padding:0;border-radius:0;background:none}
 
 <script>
 (function(){
-var KEY='maison-ink-v1', INK='#aec47c', W=0.007;
+var KEY='maison-ink-v1', INK='#f0b44c', W=0.007;
 var $=function(id){return document.getElementById(id)};
 var grid=$('grid'), sheet=$('sheet'), pad=$('pad'), stage=$('stage');
 var data={};
