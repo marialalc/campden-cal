@@ -7,6 +7,7 @@
 // Optional: CLAUDE_MODEL (handwriting, defaults to claude-haiku-5-5), CLAUDE_EMAIL_MODEL (email, defaults to claude-sonnet-5-5),
 //           EMAIL_ALLOWED (comma list, defaults to the two household addresses), EMAIL_AUTH ("relaxed" skips the sender-verification check)
 import { handleEmail } from './email.js';
+import { AppError, claudeProblem, googleProblem } from './errors.js';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const TIMEZONE = 'America/Toronto';
@@ -72,8 +73,8 @@ function json(body, status = 200) {
 }
 
 async function listEvents(url, env) {
-  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
-  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new AppError('g-calendar', 'Secret CALENDAR_ID is missing');
   const from = url.searchParams.get('from');
   const to = url.searchParams.get('to');
   const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
@@ -97,8 +98,7 @@ async function listEvents(url, env) {
         encodeURIComponent(env.CALENDAR_ID.trim()) + '/events?' + query,
       { headers: { authorization: 'Bearer ' + token } },
     );
-    if (res.status === 404) throw new Error('Calendar not found: check CALENDAR_ID and that the robot is on the share list');
-    if (!res.ok) throw new Error('Google Calendar said ' + res.status + ' (is the Calendar API enabled?)');
+    if (!res.ok) throw googleProblem(res.status, res.status === 404 ? ' and that the robot is on the share list' : ' (is the Calendar API enabled?)');
     const page = await res.json();
     items.push(...(page.items || []));
     pageToken = page.nextPageToken || '';
@@ -156,7 +156,7 @@ const READ_TOOL = {
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 async function readInk(request, env) {
-  if (!env.ANTHROPIC_API_KEY) throw new Error('Secret ANTHROPIC_API_KEY is missing');
+  if (!env.ANTHROPIC_API_KEY) throw new AppError('claude-key', 'Secret ANTHROPIC_API_KEY is missing');
   const body = await readJson(request);
   const image = body.image;
   if (typeof image !== 'string' || image.length < 100 || image.length > 3000000 || !/^[A-Za-z0-9+/=]+$/.test(image)) {
@@ -186,7 +186,7 @@ async function readInk(request, env) {
   if (!res.ok) throw await claudeError(res);
   const reply = await res.json();
   const block = (reply.content || []).find((b) => b.type === 'tool_use');
-  if (!block || !block.input || !Array.isArray(block.input.lines)) throw new Error('Claude did not return a reading. Try again.');
+  if (!block || !block.input || !Array.isArray(block.input.lines)) throw new AppError('claude-shape', 'Claude did not return a reading. Try again.');
   const lines = block.input.lines
     .map((l) => ({
       title: String(l.title || '').trim().slice(0, 200),
@@ -204,12 +204,7 @@ async function claudeError(res) {
   try {
     message = ((await res.json()).error || {}).message || '';
   } catch {}
-  if (res.status === 401) return new Error('Claude rejected the API key. Check the ANTHROPIC_API_KEY secret.');
-  if (res.status === 400 && /credit balance/i.test(message)) return new Error('The Claude account is out of credit. Add credit in the Claude Console.');
-  if (res.status === 404) return new Error('Claude model not found. Check the CLAUDE_MODEL setting.');
-  if (res.status === 429) return new Error('Claude is rate limiting (or the spend limit is reached). Try again in a minute.');
-  if (res.status >= 500) return new Error('Claude is busy right now. Try again.');
-  return new Error('Claude said ' + res.status + (message ? ': ' + message : ''));
+  return claudeProblem(res.status, message);
 }
 
 // ---------- Lines -> Google events ----------
@@ -221,8 +216,8 @@ async function createEvents(request, env) {
 
 // source: '' for the page, 'email' for mail; it is stored on the event so the page can colour it.
 async function insertEvents(env, list, source) {
-  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
-  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new AppError('g-calendar', 'Secret CALENDAR_ID is missing');
   if (!list.length || list.length > 20) throw fail('Bad request', 400);
   const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
   const plus = (d, n) => {
@@ -267,7 +262,7 @@ async function insertEvents(env, list, source) {
   const created = [];
   const results = [];
   let skipped = 0;
-  for (const p of payloads) {
+  for (const [i, p] of payloads.entries()) {
     const key = normalize(p.title);
     const hit = known[p.date].get(key);
     if (hit) {
@@ -281,10 +276,13 @@ async function insertEvents(env, list, source) {
       body: JSON.stringify(p.body),
     });
     if (!res.ok) {
-      let why = 'Google Calendar said ' + res.status;
-      if (res.status === 403) why = 'Google says the robot may not edit Campden. In Campden sharing, set the robot to "Make changes to events"';
-      if (res.status === 404) why = 'Calendar not found: check CALENDAR_ID';
-      throw new Error((created.length ? 'Added ' + created.length + ' of ' + payloads.length + ', then: ' : '') + why);
+      // Say which events went in and which did not, so a partial failure is never reported as "nothing added".
+      const left = payloads.slice(i).filter((q) => !known[q.date].get(normalize(q.title))).map((q) => q.title);
+      const err = googleProblem(res.status);
+      err.message = (created.length ? 'Added ' + created.length + ' of ' + payloads.length + ', then: ' : '') + err.message;
+      err.added = created.map((c) => c.title);
+      err.notAdded = left;
+      throw err;
     }
     const made = await res.json();
     const time = p.body.start.dateTime ? p.body.start.dateTime.slice(11, 16) : '';
@@ -312,8 +310,7 @@ async function titlesOn(date, base, token) {
     maxResults: '250',
   });
   const res = await fetch(base + '?' + query, { headers: { authorization: 'Bearer ' + token } });
-  if (res.status === 404) throw new Error('Calendar not found: check CALENDAR_ID');
-  if (!res.ok) throw new Error('Google Calendar said ' + res.status);
+  if (!res.ok) throw googleProblem(res.status);
   const titles = new Map();
   for (const e of (await res.json()).items || []) {
     const first = (e.start.date || e.start.dateTime).slice(0, 10);
@@ -333,8 +330,8 @@ async function titlesOn(date, base, token) {
 
 // Undo: removes events the wall created (and only those) by id.
 async function undoEvents(request, env) {
-  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
-  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new AppError('g-calendar', 'Secret CALENDAR_ID is missing');
   const body = await readJson(request);
   const ids = Array.isArray(body.ids) ? body.ids : [];
   if (!ids.length || ids.length > 20 || !ids.every((id) => /^[A-Za-z0-9_-]{1,100}$/.test(id))) throw fail('Bad request', 400);
@@ -345,11 +342,11 @@ async function undoEvents(request, env) {
   for (const id of ids) {
     const got = await fetch(base + '/' + id, { headers });
     if (got.status === 404 || got.status === 410) continue;
-    if (!got.ok) throw new Error('Google Calendar said ' + got.status);
+    if (!got.ok) throw googleProblem(got.status);
     const ev = await got.json();
     if (!(ev.extendedProperties && ev.extendedProperties.private && ev.extendedProperties.private.wall === '1')) continue;
     const del = await fetch(base + '/' + id, { method: 'DELETE', headers });
-    if (!del.ok && del.status !== 410) throw new Error('Google Calendar said ' + del.status);
+    if (!del.ok && del.status !== 410) throw googleProblem(del.status);
     removed++;
   }
   return { removed };
@@ -360,14 +357,8 @@ async function undoEvents(request, env) {
 const EVENT_ID = /^[A-Za-z0-9_-]{1,100}$/;
 
 function needSecrets(env) {
-  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new Error('Secret GOOGLE_SERVICE_ACCOUNT is missing');
-  if (!env.CALENDAR_ID) throw new Error('Secret CALENDAR_ID is missing');
-}
-
-function googleWhy(res) {
-  if (res.status === 403) return 'Google says the robot may not change this event. In Campden sharing, set the robot to "Make changes to events"';
-  if (res.status === 404) return 'Calendar not found: check CALENDAR_ID';
-  return 'Google Calendar said ' + res.status;
+  if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
+  if (!env.CALENDAR_ID) throw new AppError('g-calendar', 'Secret CALENDAR_ID is missing');
 }
 
 async function deleteEvent(request, env) {
@@ -378,7 +369,7 @@ async function deleteEvent(request, env) {
     method: 'DELETE',
     headers: { authorization: 'Bearer ' + (await accessToken(env)) },
   });
-  if (!res.ok && res.status !== 410 && res.status !== 404) throw new Error(googleWhy(res));
+  if (!res.ok && res.status !== 410 && res.status !== 404) throw googleProblem(res.status);
   return { removed: true };
 }
 
@@ -390,14 +381,14 @@ async function extendEvent(request, env) {
   const headers = { authorization: 'Bearer ' + (await accessToken(env)), 'content-type': 'application/json' };
   const url = calendarUrl(env) + '/' + body.id;
   const got = await fetch(url, { headers });
-  if (!got.ok) throw new Error(got.status === 404 ? 'That event no longer exists' : googleWhy(got));
+  if (!got.ok) throw (got.status === 404 ? new Error('That event no longer exists') : googleProblem(got.status));
   const ev = await got.json();
   if (!ev.start || !ev.start.date) throw fail('Only all-day events can be stretched', 400);
   if (body.until <= ev.start.date) throw fail('The last day must be after the first day', 400);
   const t = new Date(body.until + 'T12:00:00Z');
   t.setUTCDate(t.getUTCDate() + 1);
   const res = await fetch(url, { method: 'PATCH', headers, body: JSON.stringify({ end: { date: t.toISOString().slice(0, 10) } }) });
-  if (!res.ok) throw new Error(googleWhy(res));
+  if (!res.ok) throw googleProblem(res.status);
   return { ok: true };
 }
 
@@ -414,7 +405,7 @@ async function checkEvents(request, env) {
   for (const id of ids) {
     const res = await fetch(base + '/' + id, { headers });
     if (res.status === 404 || res.status === 410) { gone.push(id); continue; }
-    if (!res.ok) throw new Error(googleWhy(res));
+    if (!res.ok) throw googleProblem(res.status);
     const ev = await res.json();
     if (ev.status === 'cancelled') { gone.push(id); continue; }
     found[id] = { title: ev.summary || '', start: ev.start.date || ev.start.dateTime, allDay: Boolean(ev.start.date) };
@@ -429,8 +420,9 @@ async function accessToken(env) {
   try {
     key = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT);
   } catch {
-    throw new Error('GOOGLE_SERVICE_ACCOUNT is not the complete JSON file');
+    throw new AppError('g-secret', 'GOOGLE_SERVICE_ACCOUNT is not the complete JSON file');
   }
+  if (!key || !key.client_email || typeof key.private_key !== 'string') throw new AppError('g-secret', 'GOOGLE_SERVICE_ACCOUNT is missing client_email or private_key');
   const encode = (bytes) =>
     btoa(String.fromCharCode(...new Uint8Array(bytes)))
       .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -438,9 +430,14 @@ async function accessToken(env) {
   const unsigned =
     part({ alg: 'RS256', typ: 'JWT' }) + '.' +
     part({ iss: key.client_email, scope: SCOPE, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 });
-  const der = Uint8Array.from(atob(key.private_key.replace(/-----[^-]+-----|\s/g, '')), (c) => c.charCodeAt(0));
-  const signingKey = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
-  const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signingKey, new TextEncoder().encode(unsigned));
+  let signature;
+  try {
+    const der = Uint8Array.from(atob(key.private_key.replace(/-----[^-]+-----|\s/g, '')), (c) => c.charCodeAt(0));
+    const signingKey = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
+    signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signingKey, new TextEncoder().encode(unsigned));
+  } catch {
+    throw new AppError('g-secret', 'The private key inside GOOGLE_SERVICE_ACCOUNT could not be read');
+  }
   const res = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     body: new URLSearchParams({
@@ -448,7 +445,7 @@ async function accessToken(env) {
       assertion: unsigned + '.' + encode(signature),
     }),
   });
-  if (!res.ok) throw new Error('Google rejected the key (' + res.status + ')');
+  if (!res.ok) throw res.status === 429 || res.status >= 500 ? googleProblem(res.status) : new AppError('g-key', 'Google rejected the key (' + res.status + ')', { status: res.status });
   const body = await res.json();
   cached = { token: body.access_token, expires: now + body.expires_in };
   return cached.token;

@@ -10,6 +10,7 @@
 //  5. The email is treated as data. Claude can only return events, which are checked again here.
 //  6. Logs say what happened ("added 2") and never contain email content or addresses.
 import { PostalMime } from './postal-mime.js';
+import { AppError, claudeProblem } from './errors.js';
 
 const TIMEZONE = 'America/Toronto';
 const DEFAULT_ALLOWED = ['marialalc@gmail.com', 'pilon.jeremie@gmail.com'];
@@ -28,6 +29,19 @@ const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
 
 // deps = { insertEvents(env, list, source), EmailMessage } so this file can be tested without Cloudflare.
 export async function handleEmail(message, env, deps) {
+  const ctx = { mail: null }; // set only once the sender is allowed AND verified, so strangers never get a reply
+  try {
+    await run(message, env, deps, ctx);
+  } catch (err) {
+    const ref = Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => b.toString(16).padStart(2, '0')).join('');
+    console.log('email: crashed [' + ref + ']: ' + safeReason(err));
+    if (ctx.mail) {
+      await reply(ctx.mail, 'Something unexpected went wrong, so I cannot say whether anything was added. Check the calendar before trying again.\n\nReference: ' + ref + '\n\nTo fix: if it keeps happening, open the Worker log (Cloudflare, campden-cal, Logs) and search for that reference.');
+    }
+  }
+}
+
+async function run(message, env, deps, ctx) {
   const log = (text) => console.log('email: ' + text);
   let reader;
   try {
@@ -60,6 +74,8 @@ export async function handleEmail(message, env, deps) {
     return reply(mail, 'I could not confirm that this email really came from you, so I did nothing.\n\nSender check: ' + auth.note + '\n\nIf this was you, forward it again later or add the event by hand.');
   }
 
+  ctx.mail = mail;
+
   // 3. Too big? Ask for a screenshot instead.
   if (message.rawSize > MAX_RAW) {
     await done();
@@ -81,7 +97,7 @@ export async function handleEmail(message, env, deps) {
     return reply(mail, 'I could not open that email. Please send a screenshot of the ticket instead.');
   }
   mail.subject = oneLine(parsed.subject || '').slice(0, 150);
-  const src = { texts: [], files: [], ics: [], icsRaw: [], skipped: [], note: '' };
+  const src = { texts: [], files: [], ics: [], icsRaw: [], skipped: [], note: '', tiny: 0 };
   await collect(parsed, src, 0);
 
   // 5. Find the events: a calendar file is exact; otherwise Claude reads the text and attachments.
@@ -104,8 +120,10 @@ export async function handleEmail(message, env, deps) {
       unclear = found.unclear;
     }
   } catch (err) {
-    log('could not read: ' + safeReason(err));
-    return reply(mail, 'I could not read that email right now, so nothing was added. Please try forwarding it again in a few minutes, or add the event by hand.');
+    const problem = claudeFailure(err);
+    log('could not read [' + problem.code + ']: ' + safeReason(err));
+    const t = CLAUDE_TEXT[problem.code] || CLAUDE_TEXT['claude-other'];
+    return reply(mail, 'I could not read that email because ' + t.why(problem) + ', so nothing was added.\n\nTo fix: ' + t.fix);
   }
 
   const skippedNote = src.skipped.length
@@ -117,7 +135,10 @@ export async function handleEmail(message, env, deps) {
     let text = 'I could not find a clear event in this email, so I did not add anything.';
     if (unclear.length) text += '\n\nI was not sure about:\n' + unclear.map((u) => '- ' + u).join('\n');
     else if (summary) text += '\n\n' + summary;
-    return reply(mail, text + noteLine + '\n\nTry sending a screenshot of the ticket, or add it on the calendar yourself.' + skippedNote);
+    const tinyNote = src.tiny
+      ? '\n\nI ignored ' + src.tiny + ' very small image' + (src.tiny > 1 ? 's' : '') + ' (under 20 KB), which are usually logos. If one of them was the ticket, send it again as a full-size screenshot.'
+      : '';
+    return reply(mail, text + noteLine + '\n\nTry sending a screenshot of the ticket, or add it on the calendar yourself.' + skippedNote + tinyNote);
   }
 
   // 6. Add them.
@@ -125,8 +146,20 @@ export async function handleEmail(message, env, deps) {
   try {
     result = await deps.insertEvents(env, events, 'email');
   } catch (err) {
-    log('could not add: ' + safeReason(err));
-    return reply(mail, 'I read the event but could not add it to the calendar right now, so nothing was added. Please try again later or add it by hand.');
+    const problem = googleFailure(err);
+    const t = GOOGLE_TEXT[problem.code] || GOOGLE_TEXT['g-other'];
+    const did = Array.isArray(problem.added) ? problem.added : [];
+    log('could not add [' + problem.code + ']: ' + safeReason(err) + (did.length ? ' (after adding ' + did.length + ')' : ''));
+    if (!did.length) {
+      return reply(mail, 'I read the event but could not add it to the calendar, because ' + t.why(problem) + ', so nothing was added.\n\nTo fix: ' + t.fix);
+    }
+    const left = Array.isArray(problem.notAdded) ? problem.notAdded : [];
+    return reply(
+      mail,
+      'Added to Campden:\n' + did.map((x) => '- ' + x).join('\n') +
+        (left.length ? '\n\nNot added:\n' + left.map((x) => '- ' + x).join('\n') : '') +
+        '\n\nI stopped because ' + t.why(problem) + '.\n\nTo fix: ' + t.fix + ' Then add the missing ones by hand, or forward the email again (events already on the calendar are skipped).',
+    );
   }
   const added = result.results.filter((r) => r.created);
   const dups = result.results.filter((r) => !r.created);
@@ -315,7 +348,10 @@ async function collect(parsed, src, depth) {
       if (b64.length > MAX_FILE_B64 || src.files.length >= MAX_FILES) src.skipped.push(name || 'a PDF (too big)');
       else src.files.push({ kind: 'document', type, data: b64 });
     } else if (IMAGE_TYPES.includes(type)) {
-      if (size < MIN_IMAGE_BYTES) continue;
+      if (size < MIN_IMAGE_BYTES) {
+        src.tiny++;
+        continue;
+      }
       if (b64.length > MAX_FILE_B64 || src.files.length >= MAX_FILES) src.skipped.push(name || 'a picture (too big)');
       else src.files.push({ kind: 'image', type, data: b64 });
     } else if (type === 'text/calendar' || /\.ics$/i.test(name)) {
@@ -478,7 +514,7 @@ If there is no event, return an empty list and say briefly why in summary.`;
 }
 
 async function readEvents(env, src, subject) {
-  if (!env.ANTHROPIC_API_KEY) throw new Error('missing ANTHROPIC_API_KEY');
+  if (!env.ANTHROPIC_API_KEY) throw new AppError('claude-key', 'missing ANTHROPIC_API_KEY');
   const today = todayLocal();
   const content = src.files.map((f) => ({ type: f.kind, source: { type: 'base64', media_type: f.type, data: f.data } }));
   const text =
@@ -500,16 +536,109 @@ async function readEvents(env, src, subject) {
   });
   if (!res.ok) {
     let detail = '';
+    let apiMessage = '';
     try {
       const e = (await res.json()).error || {};
+      apiMessage = e.message || '';
       detail = [e.type, e.message].filter(Boolean).join(': ');
     } catch {}
-    throw new Error('Claude status ' + res.status + (detail ? ' (' + detail + ')' : ''));
+    const err = claudeProblem(res.status, apiMessage);
+    err.message = 'Claude status ' + res.status + (detail ? ' (' + detail + ')' : '');
+    throw err;
   }
-  const block = ((await res.json()).content || []).find((b) => b.type === 'tool_use');
-  if (!block || !block.input || !Array.isArray(block.input.events)) throw new Error('no tool result');
-  return validate(block.input, today);
+  const data = await res.json();
+  const block = (data.content || []).find((b) => b.type === 'tool_use');
+  if (!block || !block.input || !Array.isArray(block.input.events)) throw new AppError('claude-shape', 'no tool result');
+  try {
+    return validate(block.input, today);
+  } catch {
+    throw new AppError('claude-shape', 'tool result had an unexpected shape');
+  }
 }
+
+// Turn whatever went wrong while talking to Claude into one of our codes. Anything we do not recognise is
+// rethrown, so it is reported as an unexpected crash (with a reference) instead of being mislabelled.
+const NETWORKISH = /fetch|network|connect|socket|dns|reset|refused|timed? ?out/i;
+function claudeFailure(err) {
+  if (err instanceof AppError && err.code.startsWith('claude-')) return err;
+  const name = (err && err.name) || '';
+  if (name === 'TimeoutError' || name === 'AbortError') return new AppError('claude-timeout', 'Claude took over 60 seconds');
+  if (name === 'SyntaxError') return new AppError('claude-shape', 'Claude answer was not valid JSON');
+  if (name === 'TypeError' && NETWORKISH.test((err && err.message) || '')) return new AppError('claude-network', 'could not reach Claude: ' + safeReason(err));
+  throw err;
+}
+
+function googleFailure(err) {
+  if (err instanceof AppError && err.code.startsWith('g-')) return err;
+  const name = (err && err.name) || '';
+  if (name === 'TimeoutError' || name === 'AbortError' || (name === 'TypeError' && NETWORKISH.test((err && err.message) || ''))) {
+    return new AppError('g-other', 'could not reach Google: ' + safeReason(err));
+  }
+  throw err;
+}
+
+// What the email says for each code. "why" completes the sentence "... because <why>".
+const CLAUDE_TEXT = {
+  'claude-credit': {
+    why: () => 'the Claude account is out of credit',
+    fix: 'add credit in the Claude Console (Billing), then forward the email again. Until then, add events by hand.',
+  },
+  'claude-key': {
+    why: () => 'my Claude key is missing or was rejected',
+    fix: 'create a new API key in the Claude Console and paste it into the ANTHROPIC_API_KEY secret in Cloudflare (campden-cal, Settings, Variables and Secrets), then forward the email again.',
+  },
+  'claude-model': {
+    why: () => 'the Claude model named in my settings was not found',
+    fix: 'check the CLAUDE_EMAIL_MODEL variable in Cloudflare (campden-cal, Settings, Variables and Secrets). It should be a current model name such as claude-haiku-5-5.',
+  },
+  'claude-rate': {
+    why: () => 'Claude is getting too many requests (or the spend limit is reached)',
+    fix: 'forward the email again in a few minutes. If it keeps happening, check the spend limit in the Claude Console.',
+  },
+  'claude-busy': {
+    why: () => 'Claude is busy right now',
+    fix: 'forward the email again in a few minutes.',
+  },
+  'claude-timeout': {
+    why: () => 'Claude took over a minute to read it',
+    fix: 'forward it again, or send a screenshot of just the ticket.',
+  },
+  'claude-shape': {
+    why: () => 'Claude\'s answer came back in a form I could not use',
+    fix: 'forward it again. If it repeats, send a screenshot of the ticket.',
+  },
+  'claude-network': {
+    why: () => 'I could not reach Claude',
+    fix: 'forward the email again in a few minutes.',
+  },
+  'claude-other': {
+    why: (e) => 'Claude rejected the request' + (e && e.status ? ' (error ' + e.status + ')' : ''),
+    fix: 'add the event by hand. The details are in the Worker log (Cloudflare, campden-cal, Logs): search for "could not read".',
+  },
+};
+
+const GOOGLE_TEXT = {
+  'g-secret': {
+    why: () => 'my Google key is missing or incomplete',
+    fix: 'the GOOGLE_SERVICE_ACCOUNT secret in Cloudflare (campden-cal, Settings, Variables and Secrets) must be the whole JSON key file. Paste it again, then forward the email again.',
+  },
+  'g-key': {
+    why: () => 'Google rejected my key',
+    fix: 'the service account key may have been deleted or disabled. Create a new key in Google Cloud, paste the whole JSON into the GOOGLE_SERVICE_ACCOUNT secret in Cloudflare, then forward the email again.',
+  },
+  'g-calendar': {
+    why: () => 'I cannot find the Campden calendar',
+    fix: 'check the CALENDAR_ID secret in Cloudflare, and that the service account is on the Campden calendar\'s share list.',
+  },
+  'g-perm': {
+    why: () => 'I am not allowed to change the calendar',
+    fix: 'in Google Calendar, open Campden, Settings and sharing, and set the service account to "Make changes to events".',
+  },
+  'g-other': {
+    why: (e) => 'Google Calendar did not accept it' + (e && e.status ? ' (error ' + e.status + ')' : ''),
+    fix: 'forward the email again in a few minutes. If it keeps happening, check that the Google Calendar API is still enabled in Google Cloud.',
+  },
+};
 
 const tidy = (s, n) => oneLine(String(s == null ? '' : s)).slice(0, n);
 
