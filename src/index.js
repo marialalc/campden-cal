@@ -30,7 +30,7 @@ export default {
   // Mail sent to the Campden address (Cloudflare Email Routing -> this Worker). See email.js.
   async email(message, env) {
     const { EmailMessage } = await import('cloudflare:email');
-    await handleEmail(message, env, { insertEvents, EmailMessage });
+    await handleEmail(message, env, { insertEvents, listRange, EmailMessage });
   },
 };
 
@@ -70,6 +70,14 @@ function json(body, status = 200) {
     status,
     headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
   });
+}
+
+// All events between two dates (YYYY-MM-DD), for the email bot's questions.
+async function listRange(env, from, to) {
+  const url = new URL('https://campden.invalid/api/events');
+  url.searchParams.set('from', from);
+  url.searchParams.set('to', to);
+  return (await listEvents(url, env)).events;
 }
 
 async function listEvents(url, env) {
