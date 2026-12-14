@@ -11,6 +11,8 @@ import { AppError, claudeProblem, googleProblem } from './errors.js';
 const SCOPE = 'https://www.googleapis.com/auth/calendar.events';
 const DEFAULT_MODEL = 'claude-haiku-5-5';
 const TIMEZONE = 'America/Toronto';
+const CAKE = '\u{1F382}';
+const MAX_YEARLY = 60;
 let cached = { token: null, expires: 0 };
 
 export default {
@@ -122,8 +124,15 @@ async function listEvents(url, env) {
       creator: (e.creator && e.creator.email) || '',
       wall: Boolean(e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.wall),
       src: (e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.src) || '',
+      yearly: isYearly(e),
     })),
   };
+}
+
+// A birthday or anniversary: made by Campden (kind=yearly) or marked by hand with the cake in the title.
+function isYearly(e) {
+  const kind = e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.kind;
+  return kind === 'yearly' || String(e.summary || '').trim().startsWith(CAKE);
 }
 
 // ---------- Handwriting -> lines ----------
@@ -226,7 +235,8 @@ async function createEvents(request, env) {
 async function insertEvents(env, list, source) {
   if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
   if (!env.CALENDAR_ID) throw new AppError('g-calendar', 'Secret CALENDAR_ID is missing');
-  if (!list.length || list.length > 20) throw fail('Bad request', 400);
+  const allYearly = list.length > 0 && list.every((e) => e && e.yearly === true);
+  if (!list.length || list.length > (allYearly ? MAX_YEARLY : 20)) throw fail('Bad request', 400);
   const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
   const plus = (d, n) => {
     const t = new Date(d + 'T12:00:00Z');
@@ -239,8 +249,20 @@ async function insertEvents(env, list, source) {
   };
 
   const payloads = list.map((e) => {
-    const title = String(e.title || '').trim().slice(0, 200);
+    let title = String(e.title || '').trim().slice(0, 200);
     if (!title || !isDate(e.date)) throw fail('Bad request', 400);
+    if (e.yearly === true) {
+      // Every year, all day: one event that repeats, marked with the cake so every calendar app shows it.
+      if (!title.startsWith(CAKE)) title = CAKE + ' ' + title.slice(0, 190);
+      const yearlyBase = {
+        summary: title,
+        recurrence: ['RRULE:FREQ=YEARLY'],
+        extendedProperties: { private: { wall: '1', kind: 'yearly', ...(source === 'email' ? { src: 'email' } : {}) } },
+        start: { date: e.date },
+        end: { date: plus(e.date, 1) },
+      };
+      return { date: e.date, title, body: yearlyBase };
+    }
     const until = isDate(e.until) && e.until > e.date ? e.until : null;
     if (until && plus(e.date, 62) < until) throw fail('That event runs too long', 400);
     const base = { summary: title, extendedProperties: { private: source === 'email' ? { wall: '1', src: 'email' } : { wall: '1' } } };
@@ -266,7 +288,12 @@ async function insertEvents(env, list, source) {
   const base = calendarUrl(env);
   // Skip anything already on that day with the same title (a stale screen or a second tablet can't make doubles).
   const known = {};
-  for (const d of new Set(payloads.map((p) => p.date))) known[d] = await titlesOn(d, base, token);
+  const dates = [...new Set(payloads.map((p) => p.date))].sort();
+  if (dates.length <= 5) {
+    for (const d of dates) known[d] = await titlesOn(d, base, token);
+  } else {
+    Object.assign(known, await titlesForDates(dates, base, token));   // one request, not one per day (a Worker may only make 50)
+  }
   const created = [];
   const results = [];
   let skipped = 0;
@@ -336,6 +363,41 @@ async function titlesOn(date, base, token) {
   return titles;
 }
 
+// Many dates at once (a list of birthdays): read the whole span once and sort it out here.
+async function titlesForDates(dates, base, token) {
+  const out = {};
+  for (const d of dates) out[d] = new Map();
+  let pageToken = '';
+  do {
+    const query = new URLSearchParams({
+      timeMin: dates[0] + 'T00:00:00+14:00',
+      timeMax: dates[dates.length - 1] + 'T23:59:59-12:00',
+      timeZone: TIMEZONE,
+      singleEvents: 'true',
+      maxResults: '2500',
+    });
+    if (pageToken) query.set('pageToken', pageToken);
+    const res = await fetch(base + '?' + query, { headers: { authorization: 'Bearer ' + token } });
+    if (!res.ok) throw googleProblem(res.status);
+    const page = await res.json();
+    for (const e of page.items || []) {
+      const first = (e.start.date || e.start.dateTime).slice(0, 10);
+      const endRaw = e.end.date || e.end.dateTime;
+      let last = endRaw.slice(0, 10);
+      if (e.start.date || (endRaw.slice(11, 16) === '00:00' && last > first)) {
+        const t = new Date(last + 'T12:00:00Z');
+        t.setUTCDate(t.getUTCDate() - 1);
+        last = t.toISOString().slice(0, 10);
+      }
+      for (const d of dates) {
+        if (first <= d && d <= last) out[d].set(normalize(e.summary || ''), { id: e.id, time: e.start.dateTime ? e.start.dateTime.slice(11, 16) : '' });
+      }
+    }
+    pageToken = page.nextPageToken || '';
+  } while (pageToken);
+  return out;
+}
+
 // Undo: removes events the wall created (and only those) by id.
 async function undoEvents(request, env) {
   if (!env.GOOGLE_SERVICE_ACCOUNT) throw new AppError('g-secret', 'Secret GOOGLE_SERVICE_ACCOUNT is missing');
@@ -373,10 +435,17 @@ async function deleteEvent(request, env) {
   needSecrets(env);
   const body = await readJson(request);
   if (!EVENT_ID.test(body.id || '')) throw fail('Bad request', 400);
-  const res = await fetch(calendarUrl(env) + '/' + body.id, {
-    method: 'DELETE',
-    headers: { authorization: 'Bearer ' + (await accessToken(env)) },
-  });
+  const headers = { authorization: 'Bearer ' + (await accessToken(env)) };
+  let id = body.id;
+  // One year of a birthday is an "instance" (id_20270112). Deleting a birthday removes it for every year.
+  if (/_\d{8}$/.test(id)) {
+    const got = await fetch(calendarUrl(env) + '/' + id, { headers });
+    if (got.ok) {
+      const ev = await got.json();
+      if (ev.recurringEventId && isYearly(ev)) id = ev.recurringEventId;
+    } else if (got.status !== 404 && got.status !== 410) throw googleProblem(got.status);
+  }
+  const res = await fetch(calendarUrl(env) + '/' + id, { method: 'DELETE', headers });
   if (!res.ok && res.status !== 410 && res.status !== 404) throw googleProblem(res.status);
   return { removed: true };
 }

@@ -63,6 +63,8 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #done{background:var(--text);color:var(--paper);border-color:var(--text);padding-left:28px;padding-right:28px}
 #stage{flex:1;min-height:0;margin-top:12px;display:flex;align-items:flex-start;justify-content:center}
 #pad{background:var(--paper);border:1px solid var(--rule);touch-action:none;display:block}
+.bd{position:absolute;left:30px;right:3px;top:7px;display:flex;flex-wrap:wrap;column-gap:8px;row-gap:0;max-height:26px;overflow:hidden;font:500 11px/13px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;word-spacing:-1px;color:#c3b6a6;pointer-events:none;text-align:left}
+.bd span{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .chips{position:absolute;left:2px;right:2px;bottom:2px;pointer-events:none;text-align:left}
 .chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
   background:var(--event);color:#1b1512;border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -232,7 +234,7 @@ function byDay(list){
     var sp=spanOf(e), first=sp[0], last=sp[1], bar=!!e.allDay&&last>first;
     for(var d=first,i=0;d<=last&&i<62;d=shift(d,1),i++){
       var time=!e.allDay&&d===first?e.start.slice(11,16)+' ':'';
-      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator,e.src),wall:e.wall,allDay:e.allDay,first:first,d:d,bar:bar});
+      (map[d]=map[d]||[]).push({id:e.id,t:time+e.title,r:e.title,w:who(e.creator,e.src),wall:e.wall,allDay:e.allDay,first:first,d:d,bar:bar,yearly:!!e.yearly});
     }
   });
   return map;
@@ -295,14 +297,25 @@ function renderMonth(){
     b.setAttribute('data-date',iso(d)); b.onclick=tapDay.bind(null,d);
     grid.appendChild(b); cells.push([b,iso(d)]);
   }
-  var L={reserve:[],drawn:{},brIds:{},segs:[]};
-  if(cells.length&&cells[0][0].clientHeight>40)L=layoutBars(cells,cells[0][0].clientHeight,cells[0][0].clientWidth);
+  /* yearly events (birthdays, anniversaries) are plain text next to the date number; one line, or two when they do not fit */
+  var bx=[], extra=[];
   cells.forEach(function(it,idx){
-    var rs=L.reserve[Math.floor(idx/7)]||0, date=it[1];
+    var ys=(events[it[1]]||[]).filter(function(t){return t.yearly});
+    bx[idx]=0; if(!ys.length)return;
+    var box=document.createElement('div'); box.className='bd'; if(pending(it[1]))box.style.right='22px';
+    ys.forEach(function(t){var sp=document.createElement('span');sp.textContent=t.r;box.appendChild(sp)});
+    it[0].appendChild(box);
+    bx[idx]=Math.max(0,7+box.offsetHeight+2-TOP0);            /* how far a second line pushes into the space below the number */
+    var r=Math.floor(idx/7); extra[r]=Math.max(extra[r]||0,bx[idx]);
+  });
+  var L={reserve:[],drawn:{},brIds:{},segs:[]};
+  if(cells.length&&cells[0][0].clientHeight>40)L=layoutBars(cells,cells[0][0].clientHeight,cells[0][0].clientWidth,extra);
+  cells.forEach(function(it,idx){
+    var rs=Math.max(L.reserve[Math.floor(idx/7)]||0,bx[idx]||0), date=it[1];
     var w=it[0].clientWidth-4, h=it[0].clientHeight-27-rs;
     if(w>=10&&it[0].clientHeight-27>=10)cellAspect=(it[0].clientHeight-27)/w;
-    var all=events[date]||[], rec=ink(date), mine=rec?idsOn(date):{};
-    if(all.length)it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+all.map(function(x){return x.t}).join(', '));
+    var allE=events[date]||[], all=allE.filter(function(t){return !t.yearly}), rec=ink(date), mine=rec?idsOn(date):{};
+    if(allE.length)it[0].setAttribute('aria-label',it[0].getAttribute('aria-label')+', '+allE.map(function(x){return x.t}).join(', '));
     if(w<10||h<10)return;
     /* multi-day events drawn as a bar or bracket are not repeated as chips; their handwriting sits on the bracket */
     var shownAll=all.filter(function(t){return !(t.bar&&L.drawn[t.id+'|'+date])});
@@ -342,29 +355,29 @@ function bracketInk(sp){
   var own=r.s.filter(function(k){return k.e&&k.e.length===1&&k.e[0]===sp.id});
   return own.length?own:null;
 }
-function layoutBars(cells,cellH,cellW){
+function layoutBars(cells,cellH,cellW,extra){
   var rowsN=cells.length/7, g0=cells[0][1], gN=cells[cells.length-1][1], L={reserve:[],drawn:{},brIds:{},segs:[]};
   var vis=spans.filter(function(sp){return sp.last>=g0&&sp.first<=gN}).sort(function(a,b){
     return a.first<b.first?-1:a.first>b.first?1:a.last<b.last?1:a.last>b.last?-1:a.id<b.id?-1:1});
   var avail=cellH-TOP0-34, brOK=cellH>=100;
   for(var r=0;r<rowsN;r++){
-    var lanes=[], segs=[], used=0;
+    var lanes=[], segs=[], used=0, ex=(extra&&extra[r])||0, av=avail-ex;
     vis.forEach(function(sp){
       var i0=dIndex(sp.first,g0)-r*7, i1=dIndex(sp.last,g0)-r*7;
       if(i1<0||i0>6)return;
       var c0=Math.max(0,i0), c1=Math.min(6,i1), br=brOK?bracketInk(sp):null, need=br?BR:BAR, li=-1;
       for(var i=0;i<lanes.length;i++)if(lanes[i].end<c0){li=i;break}
       if(li<0){
-        if(br&&used+BR+GAP>avail){br=null;need=BAR}
-        if(used+need+GAP>avail)return;                          /* no room: it stays a chip on each day */
+        if(br&&used+BR+GAP>av){br=null;need=BAR}
+        if(used+need+GAP>av)return;                          /* no room: it stays a chip on each day */
         li=lanes.length; lanes.push({end:-1,h:need}); used+=need+GAP;
       }else if(need>lanes[li].h){
-        if(used+need-lanes[li].h>avail){br=null;need=BAR}else{used+=need-lanes[li].h;lanes[li].h=need}
+        if(used+need-lanes[li].h>av){br=null;need=BAR}else{used+=need-lanes[li].h;lanes[li].h=need}
       }
       lanes[li].end=c1;
       segs.push({sp:sp,li:li,c0:c0,c1:c1,st:i0>=0,en:i1<=6,br:br,r:r});
     });
-    var tops=[], t=TOP0; lanes.forEach(function(l){tops.push(t);t+=l.h+GAP});
+    var tops=[], t=TOP0+ex; lanes.forEach(function(l){tops.push(t);t+=l.h+GAP});
     L.reserve[r]=lanes.length?t-TOP0:0;
     segs.forEach(function(sg){
       for(var k=sg.c0;k<=sg.c1;k++)L.drawn[sg.sp.id+'|'+cells[r*7+k][1]]=1;
@@ -715,7 +728,7 @@ function removeEvent(ev,btn){
   post('/api/delete',{id:ev.id}).then(function(){
     Object.keys(events).forEach(function(d){events[d]=events[d].filter(function(e){return e.id!==ev.id})}); spans=spans.filter(function(x){return x.id!==ev.id});
     dropEverywhere(ev.id); if(!sheet.hidden)renderList();
-    toast('Deleted '+ev.r+' from Campden.'); load();
+    toast('Deleted '+ev.r+' from Campden'+(ev.yearly?' (every year).':'.')); load();
   }).catch(function(err){toast('Could not delete: '+err.message);if(btn)btn.disabled=false});
 }
 
