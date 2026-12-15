@@ -38,6 +38,7 @@ export default {
 
 const ROUTES = {
   '/api/events': { method: 'GET', run: (request, url, env) => listEvents(url, env) },
+  '/api/widget': { method: 'GET', run: (request, url, env) => widgetEvents(url, env) },
   '/api/read': { method: 'POST', run: (request, url, env) => readInk(request, env) },
   '/api/create': { method: 'POST', run: (request, url, env) => createEvents(request, env) },
   '/api/undo': { method: 'POST', run: (request, url, env) => undoEvents(request, env) },
@@ -126,6 +127,22 @@ async function listEvents(url, env) {
       src: (e.extendedProperties && e.extendedProperties.private && e.extendedProperties.private.src) || '',
       yearly: isYearly(e),
     })),
+  };
+}
+
+// For the phone Home Screen widget (Scriptable). Read-only, short range, and only what the picture needs:
+// no ids and no addresses. Cloudflare Access lets a service token reach this path only (see the setup notes).
+async function widgetEvents(url, env) {
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  const isDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
+  if (!isDate(from) || !isDate(to) || to < from) throw fail('Bad date range', 400);
+  const days = (Date.parse(to + 'T12:00:00Z') - Date.parse(from + 'T12:00:00Z')) / 86400000;
+  if (days > 70) throw fail('Range too long', 400);
+  const { events } = await listEvents(url, env);
+  return {
+    generated: new Date().toISOString(),
+    events: events.map((e) => ({ title: e.title, start: e.start, end: e.end, allDay: e.allDay, yearly: e.yearly })),
   };
 }
 
