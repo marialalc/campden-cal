@@ -76,7 +76,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:700}
 #pad{background:var(--paper);border:1px solid var(--rule);touch-action:none;display:block}
 .bd{position:absolute;left:30px;right:3px;top:7px;display:flex;flex-wrap:wrap;column-gap:8px;row-gap:0;max-height:28px;overflow:hidden;font:500 12px/14px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;word-spacing:-1px;color:#c3b6a6;pointer-events:none;text-align:left}
 .bd span{white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:600px){.bd{left:3px;top:27px}}   /* phone cells are narrow, so birthdays go under the date number */
+@media (max-width:600px){.bd{left:3px;top:27px}.bd .ck{display:none}}   /* phone cells are narrow: birthdays go under the date number, name only (no cake) */
 .chips{position:absolute;left:2px;right:2px;bottom:2px;pointer-events:none;text-align:left}
 .chip{display:block;margin-top:2px;padding:0 4px;height:16px;line-height:16px;font:12px/16px -apple-system,BlinkMacSystemFont,Helvetica,sans-serif;
   background:var(--event);color:#1b1512;border-radius:3px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -315,7 +315,12 @@ function renderMonth(){
     var ys=(events[it[1]]||[]).filter(function(t){return t.yearly});
     bx[idx]=0; if(!ys.length)return;
     var box=document.createElement('div'); box.className='bd'; if(pending(it[1]))box.style.right='22px';
-    ys.forEach(function(t){var sp=document.createElement('span');sp.textContent=t.r;box.appendChild(sp)});
+    ys.forEach(function(t){
+      var sp=document.createElement('span'), m=/^(\u{1F382})\s*([\s\S]*)$/u.exec(t.r||'');
+      if(m){var ck=document.createElement('span');ck.className='ck';ck.textContent=m[1]+' ';sp.appendChild(ck);sp.appendChild(document.createTextNode(m[2]))}
+      else sp.textContent=t.r;
+      box.appendChild(sp);
+    });
     it[0].appendChild(box);
     bx[idx]=Math.max(0,box.offsetTop+box.offsetHeight+2-TOP0);            /* how far a second line pushes into the space below the number */
     var r=Math.floor(idx/7); extra[r]=Math.max(extra[r]||0,bx[idx]);
