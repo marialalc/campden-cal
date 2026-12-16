@@ -57,7 +57,7 @@ export function normalizeQuery(q, today) {
 }
 
 // Which dates an event covers (first and last, inclusive) and whether it takes the whole day or more.
-function cover(ev) {
+export function cover(ev) {
   const s = String(ev.start).slice(0, 10);
   let e;
   if (ev.allDay) e = plus(String(ev.end).slice(0, 10), -1); // Google's all-day end date is exclusive

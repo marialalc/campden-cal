@@ -32,7 +32,7 @@ export default {
   // Mail sent to the Campden address (Cloudflare Email Routing -> this Worker). See email.js.
   async email(message, env) {
     const { EmailMessage } = await import('cloudflare:email');
-    await handleEmail(message, env, { insertEvents, listRange, EmailMessage });
+    await handleEmail(message, env, { insertEvents, listRange, removeEvent, patchEvent, EmailMessage });
   },
 };
 
@@ -451,9 +451,15 @@ function needSecrets(env) {
 async function deleteEvent(request, env) {
   needSecrets(env);
   const body = await readJson(request);
-  if (!EVENT_ID.test(body.id || '')) throw fail('Bad request', 400);
+  return removeEvent(env, body.id);
+}
+
+// Used by the tablet page and by the email bot ("cancel the dentist").
+async function removeEvent(env, eventId) {
+  needSecrets(env);
+  if (!EVENT_ID.test(eventId || '')) throw fail('Bad request', 400);
   const headers = { authorization: 'Bearer ' + (await accessToken(env)) };
-  let id = body.id;
+  let id = eventId;
   // One year of a birthday is an "instance" (id_20270112). Deleting a birthday removes it for every year.
   if (/_\d{8}$/.test(id)) {
     const got = await fetch(calendarUrl(env) + '/' + id, { headers });
@@ -465,6 +471,24 @@ async function deleteEvent(request, env) {
   const res = await fetch(calendarUrl(env) + '/' + id, { method: 'DELETE', headers });
   if (!res.ok && res.status !== 410 && res.status !== 404) throw googleProblem(res.status);
   return { removed: true };
+}
+
+// Change when an event happens (email: "move the dentist to Thursday"). Only the start and end can change,
+// and each must be either a plain date or a local date-time in the family's time zone.
+async function patchEvent(env, id, patch) {
+  needSecrets(env);
+  if (!EVENT_ID.test(id || '')) throw fail('Bad request', 400);
+  const plain = (p) => p && typeof p === 'object' && typeof p.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.date) && p.dateTime === undefined;
+  const timed = (p) => p && typeof p === 'object' && typeof p.dateTime === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(p.dateTime) && p.timeZone === TIMEZONE && p.date === undefined;
+  if (!patch || !((plain(patch.start) && plain(patch.end)) || (timed(patch.start) && timed(patch.end)))) throw fail('Bad request', 400);
+  const body = plain(patch.start)
+    ? { start: { date: patch.start.date }, end: { date: patch.end.date } }
+    : { start: { dateTime: patch.start.dateTime, timeZone: TIMEZONE }, end: { dateTime: patch.end.dateTime, timeZone: TIMEZONE } };
+  const headers = { authorization: 'Bearer ' + (await accessToken(env)), 'content-type': 'application/json' };
+  const res = await fetch(calendarUrl(env) + '/' + id, { method: 'PATCH', headers, body: JSON.stringify(body) });
+  if (res.status === 404 || res.status === 410) throw new AppError('g-gone', 'That event no longer exists', { status: 404 });
+  if (!res.ok) throw googleProblem(res.status);
+  return { ok: true };
 }
 
 // Make an all-day event run until a later day.
